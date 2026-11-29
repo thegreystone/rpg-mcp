@@ -9,9 +9,9 @@ The first implementation milestone ([`MCP_PROTOCOL.md`](MCP_PROTOCOL.md) §28: d
 setup, commit, session bootstrap, one deterministic check, persistence, suspension, fresh-context resumption)
 plus the change journal, checkpoints and the semantic ledger, which define the persistence architecture.
 
-## Tool surface (protocol 0.2.0 — 24 domain tools)
+## Tool surface (protocol 0.2.0 — 25 domain tools)
 
-All 112 semantic engine operations are consolidated into **24 MCP tools** (5 standalone + 19 action-dispatched domain
+All 120 semantic engine operations are consolidated into **25 MCP tools** (5 standalone + 20 action-dispatched domain
 tools taking `(action, campaign, operation_id?, params?)`) so the server stays well under multi-MCP host tool limits:
 
 | Tool | Actions / Role |
@@ -34,13 +34,14 @@ tools taking `(action, campaign, operation_id?, params?)`) so the server stays w
 | `chronicle` | `RECORD_MEMORY`, `QUERY_MEMORIES`, `QUERY_TIMELINE`, `FIND`, `GET_MATERIAL`, `WRITE` |
 | `checkpoints` | `CREATE`, `OPTIONS` (policy-gated checkpoint creation and continuation choices) |
 | `rules` | `SEARCH` (SRD Rules Glossary & content search), `DEFINITIONS`, `DEFINE` (custom `ITEM`/`BACKGROUND`) |
-| `map_preparation` | `BEGIN`, `REVISE`, `VALIDATE`, `PUBLISH`, `IMPORT_ASSET`, `EXPORT_BUNDLE`, `IMPORT_BUNDLE` |
+| `map_preparation` | `BEGIN`, `REVISE`, `VALIDATE`, `PUBLISH`, `IMPORT_ASSET`, `EXPORT_BUNDLE`, `IMPORT_BUNDLE` (`DUNGEON`/`SCENE` tactical authoring) |
 | `map_play` | `CONTEXT`, `FIND`, `PLACE_ACTORS`, `MOVE_ACTOR`, `OBSERVE`, `PREVIEW_ACTION`, `USE_TRANSITION`, `UPDATE_OBJECT`, `CORRECT_GEOMETRY`, `PERCEPTION`, `EMIT_SOUND`, `ANNOTATE` |
-| `render_map` | Standalone read-only PNG + text + marker renderer (`readOnlyHint = true`) for `map:N` or GM draft `preparation:N` |
+| `world_map` | `SCHEMA`, `FACTS`, `SHEET`, `PUT`, `REMOVE`, `GET`, `CHECK`, `DESCRIBE` (declarative vector `COUNTRY`/`LOCAL`/`SETTLEMENT`/`SITE` sheets) |
+| `render_map` | Standalone read-only PNG/SVG + text renderer (`readOnlyHint = true`) for `map:N`, GM draft `preparation:N`, or `world_map` `sheet:N` |
 | `restore_checkpoint` | Standalone transactional rewind boundary (`destructiveHint = true`) |
 | `complete_campaign` | Standalone irreversible campaign termination boundary (`destructiveHint = true`) |
 | `apply_gm_override` | Standalone audited override boundary (`destructiveHint = true`) |
-| **Resources** | `rpg://protocol/guide`, `rpg://protocol/guide/full`, `rpg://maps/catalog`, `rpg://protocol/capabilities`, `rpg://rulesets` |
+| **Resources** | `rpg://protocol/guide`, `rpg://protocol/guide/full`, `rpg://maps/catalog`, `rpg://protocol/capabilities`, `rpg://rulesets`, `rpg://campaigns/{campaign}/sheets/{sheet}/{audience}.svg` |
 
 Each new conversation starts with `get_instructions` (default topic `CORE`), which loads the lean Game Master guide
 and topic index into context, followed by `session:STATE`, which returns compact state and `allowed_operations`
@@ -95,6 +96,26 @@ Run them from the repository root; the seed directory is resolved relative to th
 `srd_report.txt`, categories without a suffix (`weapons`, `creatures`, `spells`, ...) are hard discrepancies;
 `*-info`, `*-text`, `*-upcast`, `*-table`, `*-equipment` and `*-traits` are context for manual review. Verify
 after every seed edit; the SRD is the reference, not recollection.
+
+### Cartography font outlines & golden hashes
+
+Vector sheets (`se.hirt.mcp.rpg.maps.carto`) render with zero `java.awt`/`javax.imageio` dependencies using a bundled
+SIL OFL 1.1 quadratic outline table at `src/main/resources/carto/serif-outlines.json` (plus `OFL.txt` and root `NOTICE`,
+all packaged into the native image and `.mcpb` bundles).
+
+- **Regenerating font outlines:** `tools/` includes `FontOutlineExtractor`, which verifies pinned static Regular +
+  Italic TTF SHA-256 hashes and extracts quadratic Bezier contours + GPOS kerning classes:
+  ```bash
+  mvn -q -f tools/pom.xml compile exec:java -Dexec.args="extract-font"
+  ```
+- **Purity & determinism guardrails:** `CartoPurityTest` forbids `java.awt`, `javax.imageio`, `java.util.Random`,
+  non-strict transcendental `Math.*` calls, and unordered `HashMap`/`HashSet` iteration under `maps/carto`.
+  `SvgPngAgreementTest` verifies `VectorRasterizer` against JSVG in test scope.
+- **Frozen golden hashes:** `src/test/resources/carto/golden.properties` pins the deterministic SVG byte SHA-256 and
+  1,024 px decoded raster SHA-256 for the Phase 1 (`spike`, `coastal`, `greyfall`) and Phase 2 (`dunmore`, `manor`,
+  `harbour`) plates (verified by `DeterminismTest`). Update `golden.properties` only after an intentional visual change
+  is reviewed (bumping `style_version` when a released look changes), then run the full native check
+  (`NativeImageSanityIT`) which verifies bit-for-bit JVM-vs-native SVG and PNG parity inside the native executable.
 
 ## Design documents
 

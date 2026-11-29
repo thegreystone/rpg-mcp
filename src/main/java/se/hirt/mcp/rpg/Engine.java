@@ -88,6 +88,7 @@ public final class Engine implements AutoCloseable {
 	private final se.hirt.mcp.rpg.maps.SceneService scenes;
 	private final se.hirt.mcp.rpg.maps.AssetService mapAssets;
 	private final se.hirt.mcp.rpg.maps.MapRenderer mapRenderer;
+	private final se.hirt.mcp.rpg.maps.carto.WorldMapService worldMaps;
 
 	public Engine(Path databaseFile, RollService roller, String serverVersion) {
 		this.db = new Database(databaseFile);
@@ -119,6 +120,7 @@ public final class Engine implements AutoCloseable {
 		this.scenes = new se.hirt.mcp.rpg.maps.SceneService(db, rules);
 		this.mapAssets = new se.hirt.mcp.rpg.maps.AssetService(databaseFile.toAbsolutePath().getParent());
 		this.mapRenderer = new se.hirt.mcp.rpg.maps.MapRenderer();
+		this.worldMaps = new se.hirt.mcp.rpg.maps.carto.WorldMapService(db, databaseFile.toAbsolutePath().getParent());
 	}
 
 	public Database db() {
@@ -139,6 +141,10 @@ public final class Engine implements AutoCloseable {
 
 	public se.hirt.mcp.rpg.maps.MapRenderer mapRenderer() {
 		return mapRenderer;
+	}
+
+	public se.hirt.mcp.rpg.maps.carto.WorldMapService worldMaps() {
+		return worldMaps;
 	}
 
 	public RulesData rules() {

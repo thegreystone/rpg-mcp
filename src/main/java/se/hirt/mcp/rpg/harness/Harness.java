@@ -58,12 +58,13 @@ public final class Harness {
 			"get_level_up_choices", "validate_level_up", "get_context", "get_diegetic_information",
 			"get_director_context", "get_accounts", "list_cash_flows", "find", "get_chronicle_material",
 			"get_map_context", "find_maps", "validate_map_preparation", "render_map", "preview_spatial_action",
-			"get_actor_perception", "get_patrol_state", "get_travel_state", "export_map_bundle");
+			"get_actor_perception", "get_patrol_state", "get_travel_state", "export_map_bundle", "world_map_schema",
+			"world_map_facts", "world_map_get", "world_map_check", "world_map_describe");
 
 	private static final List<String> MAP_AUTHORING = List.of("begin_map_preparation", "revise_map_preparation",
 			"publish_map_preparation", "import_map_asset", "define_patrol", "define_travel_risk",
 			"schedule_world_event", "update_map_annotations", "update_patrol", "import_map_bundle",
-			"correct_map_geometry");
+			"correct_map_geometry", "world_map_sheet", "world_map_put", "world_map_remove");
 
 	private Harness() {
 	}

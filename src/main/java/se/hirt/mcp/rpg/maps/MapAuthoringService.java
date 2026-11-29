@@ -45,12 +45,22 @@ public final class MapAuthoringService {
 		long campaignId = Ref.id(campaignRef, Ref.CAMPAIGN);
 		Map<String, Object> p = copy(proposal == null ? Map.of() : proposal);
 		String selected = text(kind == null ? p.getOrDefault("kind", "DUNGEON") : kind).toUpperCase(Locale.ROOT);
+		if ("REGION".equals(selected)) {
+			String extra = db.read(tx -> tx.queryOne(
+					"SELECT id FROM map_preparation WHERE campaign_id = ? AND kind = 'REGION' AND status <> 'PUBLISHED' ORDER BY id LIMIT 1",
+					campaignId)
+					.map(r -> " Convert the existing legacy draft with world_map:SHEET {from_legacy: 'preparation:"
+							+ r.id() + "'}.")
+					.orElse(""));
+			throw RpgException.validation(List.of(new Violation("kind", "REGION_RETIRED",
+					"REGION map authoring has moved to world_map (call world_map:FACTS, world_map:SHEET and world_map:PUT)."
+							+ extra)));
+		}
 		if (!KINDS.contains(selected))
-			throw RpgException.invalidArgument("kind must be DUNGEON, SCENE or REGION.");
+			throw RpgException.invalidArgument("kind must be DUNGEON or SCENE (world/region maps use world_map).");
 		p.put("kind", selected);
-		p.putIfAbsent("stage",
-				selected.equals("DUNGEON") ? "BLUEPRINT" : selected.equals("REGION") ? "REGION" : "SCENE");
-		p.putIfAbsent("name", selected.equals("REGION") ? "Opening region" : "Prepared site");
+		p.putIfAbsent("stage", selected.equals("DUNGEON") ? "BLUEPRINT" : "SCENE");
+		p.putIfAbsent("name", "Prepared site");
 		p.putIfAbsent("schema_version", SCHEMA_VERSION);
 		if (Boolean.TRUE.equals(p.remove("generate_layout")))
 			generateLayout(p);
@@ -87,6 +97,11 @@ public final class MapAuthoringService {
 				tx -> {
 					Row campaign = Harness.requireMutation(tx, campaignRef, "revise_map_preparation");
 					Row prep = preparation(tx, campaignId, preparationRef);
+					if ("REGION".equals(prep.str("kind"))) {
+						throw RpgException.validation(List.of(new Violation("preparation", "REGION_RETIRED",
+								"REGION map authoring has moved to world_map. Convert this legacy draft via world_map:SHEET {from_legacy: '"
+										+ preparationRef + "'}.")));
+					}
 					Harness.requireRevision(prep, preparationRef, expectedRevision);
 					if (prep.str("status").equals("PUBLISHED")) {
 						throw RpgException.notAllowed(
@@ -119,8 +134,16 @@ public final class MapAuthoringService {
 	}
 
 	public Map<String, Object> validate(String campaignRef, String preparationRef) {
-		return db.read(tx -> report(tx, Harness.campaign(tx, campaignRef),
-				preparation(tx, Ref.id(campaignRef, Ref.CAMPAIGN), preparationRef)));
+		return db.read(tx -> {
+			Row campaign = Harness.campaign(tx, campaignRef);
+			Row prep = preparation(tx, Ref.id(campaignRef, Ref.CAMPAIGN), preparationRef);
+			if ("REGION".equals(prep.str("kind"))) {
+				throw RpgException.validation(List.of(new Violation("preparation", "REGION_RETIRED",
+						"REGION map authoring has moved to world_map. Convert this legacy draft via world_map:SHEET {from_legacy: '"
+								+ preparationRef + "'}.")));
+			}
+			return report(tx, campaign, prep);
+		});
 	}
 
 	public Map<String, Object> publish(
@@ -131,6 +154,11 @@ public final class MapAuthoringService {
 				tx -> {
 					Row campaign = Harness.requireMutation(tx, campaignRef, "publish_map_preparation");
 					Row prep = preparation(tx, campaignId, preparationRef);
+					if ("REGION".equals(prep.str("kind"))) {
+						throw RpgException.validation(List.of(new Violation("preparation", "REGION_RETIRED",
+								"REGION map authoring has moved to world_map. Convert this legacy draft via world_map:SHEET {from_legacy: '"
+										+ preparationRef + "'}.")));
+					}
 					Harness.requireRevision(prep, preparationRef, expectedRevision);
 					if (prep.str("status").equals("PUBLISHED"))
 						return report(tx, campaign, prep);
@@ -1150,17 +1178,27 @@ public final class MapAuthoringService {
 				&& feature.str("feature_key").matches("existing-(route-)?[0-9]+");
 	}
 
-	/** Read-only bridge from semantic travel to saved geographic shapes. */
+	/**
+	 * Read-only bridge from semantic travel to saved geographic shapes (LIVE sheets first, legacy
+	 * atlas fallback).
+	 */
 	public static Map<String, Object> regionalAnchor(
 		Tx tx, long campaignId, String locationRef, String routeRef, String fromLocationRef,
 		Double distanceAlongMiles) {
-		Optional<Row> found = routeRef == null ? Optional.empty() : regionalFeature(tx, campaignId, routeRef);
 		List<Double> position = null, tangent = null;
+		String frameRef = null;
+		boolean isSheet = false;
+		long frameId = -1L;
+		String sourceRef = null;
 		String precision = "GEOMETRIC";
-		if (found.isPresent()) {
-			Row feature = found.get();
-			List<List<Double>> path = points(feature.map("geometry_json").get("coordinates"));
-			if (path.size() >= 2) {
+		Double routeWidthFt = null;
+
+		if (routeRef != null && routeRef.startsWith("connection:")) {
+			long connId = Ref.id(routeRef, "connection");
+			Optional<WorldGeography.RouteResult> foundRoute = WorldGeography.route(tx, campaignId, connId);
+			if (foundRoute.isPresent()) {
+				WorldGeography.RouteResult r = foundRoute.get();
+				List<List<Double>> path = r.pathFt();
 				double feet = 0;
 				for (int i = 1; i < path.size(); i++)
 					feet += Math.hypot(path.get(i).get(0) - path.get(i - 1).get(0),
@@ -1171,9 +1209,7 @@ public final class MapAuthoringService {
 						? n.doubleValue() : feet / 5280;
 				double fraction = distanceAlongMiles == null ? .5
 						: Math.max(0, Math.min(1, distanceAlongMiles / miles));
-				Map<String, Object> props = feature.map("properties_json");
-				String pathFrom = text(
-						props.getOrDefault("from_location_ref", "location:" + edge.lng("location_a_id")));
+				String pathFrom = "location:" + r.startLocationId();
 				if (fromLocationRef != null && !fromLocationRef.equals(pathFrom))
 					fraction = 1 - fraction;
 				double remaining = feet * fraction;
@@ -1190,51 +1226,69 @@ public final class MapAuthoringService {
 					}
 					remaining -= length;
 				}
-				precision = text(props.getOrDefault("coordinate_precision", "GEOMETRIC"));
+				frameRef = r.frameRef();
+				isSheet = r.isSheet();
+				frameId = r.frameId();
+				sourceRef = r.sourceRef();
+				precision = r.precision();
+				routeWidthFt = r.widthFt();
 			}
 		}
-		if (position == null && locationRef != null) {
+
+		if (position == null && locationRef != null && locationRef.startsWith("location:")) {
 			Row location = scoped(tx, campaignId, "location", locationRef, "location");
-			Set<Long> visited = new HashSet<>();
-			while (visited.add(location.id())) {
-				found = regionalFeature(tx, campaignId, "location:" + location.id());
-				if (found.isPresent()
-						&& (position = point(found.get().map("geometry_json").get("coordinates"))) != null) {
-					precision = locationRef.equals("location:" + location.id()) ? "GEOMETRIC" : "PARENT_AREA";
-					break;
-				}
-				if (location.isNull("parent_id"))
-					break;
-				location = tx.get("location", location.lng("parent_id"));
+			Optional<WorldGeography.PlaceResult> foundPlace = WorldGeography.place(tx, campaignId, location.id());
+			if (foundPlace.isPresent()) {
+				WorldGeography.PlaceResult p = foundPlace.get();
+				position = p.positionFt();
+				frameRef = p.frameRef();
+				isSheet = p.isSheet();
+				frameId = p.frameId();
+				sourceRef = p.sourceRef();
+				precision = p.precision();
 			}
 		}
-		if (position == null || found.isEmpty())
+
+		if (position == null || frameRef == null)
 			return Map.of();
-		Row source = found.get(), atlas = tx.get("map_atlas", source.lng("atlas_id"));
-		AtlasCoordinates.Sheet sheet = AtlasCoordinates.containing(position.get(0), position.get(1),
-				number(atlas.get("sheet_width_ft")), number(atlas.get("sheet_height_ft")));
-		List<String> terrain = new ArrayList<>();
-		for (Row feature : tx.query(
-				"SELECT * FROM map_feature WHERE campaign_id=? AND atlas_id=? ORDER BY id LIMIT 10000", campaignId,
-				atlas.id())) {
-			Map<String, Object> shape = feature.map("geometry_json");
-			if (text(shape.get("type")).equalsIgnoreCase("POLYGON")
-					&& inside(points(shape.get("coordinates")), position))
-				terrain.add(feature.str("kind"));
+
+		List<String> terrain = WorldGeography.terrainKindsAtPoint(tx, campaignId, frameRef, position.get(0),
+				position.get(1));
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("frame_ref", frameRef);
+		result.put("world_position_ft", position);
+		result.put("world_origin_ft", List.of(position.get(0) - 40, position.get(1) - 40));
+		result.put("precision", precision);
+		result.put("terrain", terrain);
+		if (isSheet) {
+			Row sheet = tx.get("world_sheet", frameId);
+			result.put("sheet_ref", frameRef);
+			result.put("feature_ref", sourceRef);
+			result.put("climate", currentClimate(tx, campaignId, sheet.map("climate_json")));
+			if (!sheet.isNull("origin_latitude") && !sheet.isNull("origin_longitude")) {
+				result.put("geographic_position",
+						AtlasCoordinates.geographic(position.get(0), position.get(1),
+								number(sheet.get("origin_latitude")), number(sheet.get("origin_longitude")),
+								sheet.isNull("world_radius_m") ? 6_371_000.0 : number(sheet.get("world_radius_m"))));
+			}
+		} else {
+			Row atlas = tx.get("map_atlas", frameId);
+			AtlasCoordinates.Sheet sheet = AtlasCoordinates.containing(position.get(0), position.get(1),
+					number(atlas.get("sheet_width_ft")), number(atlas.get("sheet_height_ft")));
+			result.put("atlas_ref", frameRef);
+			result.put("feature_ref", sourceRef);
+			result.put("address", sheet.address(atlas.id()));
+			result.put("climate", currentClimate(tx, campaignId, atlas.map("climate_json")));
+			result.put("geographic_position",
+					AtlasCoordinates.geographic(position.get(0), position.get(1), number(atlas.get("origin_latitude")),
+							number(atlas.get("origin_longitude")), number(atlas.get("world_radius_m"))));
 		}
-		Map<String, Object> result = map("atlas_ref", "atlas:" + atlas.id(), "feature_ref",
-				"map_feature:" + source.id(), "world_position_ft", position, "world_origin_ft",
-				List.of(position.get(0) - 40, position.get(1) - 40), "address", sheet.address(atlas.id()), "precision",
-				precision, "terrain", terrain, "climate", currentClimate(tx, campaignId, atlas.map("climate_json")),
-				"geographic_position",
-				AtlasCoordinates.geographic(position.get(0), position.get(1), number(atlas.get("origin_latitude")),
-						number(atlas.get("origin_longitude")), number(atlas.get("world_radius_m"))));
 		if (tangent != null)
 			result.put("route_tangent", tangent);
 		if (routeRef != null)
 			result.put("route_ref", routeRef);
-		if (source.map("properties_json").get("width_ft") != null)
-			result.put("route_width_ft", source.map("properties_json").get("width_ft"));
+		if (routeWidthFt != null)
+			result.put("route_width_ft", routeWidthFt);
 		return result;
 	}
 
@@ -1486,10 +1540,7 @@ public final class MapAuthoringService {
 				&& se.hirt.mcp.rpg.world.TravelJourneyService.controlledTravelling(tx, cid)) {
 			Map<String, Object> contact = se.hirt.mcp.rpg.world.TravelJourneyService.encounterSceneDocument(tx, cid,
 					null);
-			Map<String, Object> anchor = object(contact.get("route_anchor"));
-			Optional<Row> route = anchor.get("connection_ref") == null ? Optional.empty()
-					: regionalFeature(tx, cid, text(anchor.get("connection_ref")));
-			if (route.isEmpty() || !Objects.equals(route.get().lng("atlas_id"), scene.lng("atlas_id"))
+			if (!Objects.equals(contact.get("frame_ref"), "atlas:" + scene.lng("atlas_id"))
 					|| !Boolean.TRUE.equals(contact.get("route_geometry_known")))
 				return List.of();
 			position = map("world_position_ft", contact.get("journey_world_anchor_ft"));
@@ -2511,7 +2562,6 @@ public final class MapAuthoringService {
 	}
 
 	private static void enrichAtlas(Tx tx, long campaignId, Map<String, Object> p) {
-		p.putIfAbsent("authoring_brief", WorldMapPreparation.brief());
 		if (p.get("atlas_ref") == null)
 			return;
 		Row atlas = scoped(tx, campaignId, "map_atlas", text(p.get("atlas_ref")), "atlas");

@@ -59,6 +59,7 @@ public record Ref(String type, long id) {
 	public static final String ATLAS = "atlas";
 	public static final String CONNECTION = "connection";
 	public static final String ASSET = "asset";
+	public static final String SHEET = "sheet";
 
 	public static Ref parse(String text) {
 		if (text == null || text.isBlank()) {

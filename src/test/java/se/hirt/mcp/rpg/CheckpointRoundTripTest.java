@@ -177,6 +177,21 @@ class CheckpointRoundTripTest {
 						cols("campaign_id", campaignId, "scope_ref", "location:" + locId, "exposure_seconds", 300));
 				tx.insert("travel_check", cols("campaign_id", campaignId, "journey_id", journey, "exposure_seconds", 0,
 						"outcome_json", "{\"encounter\":false}"));
+				// Declarative vector world_map tables (V015) participate in the exact same rewind journal.
+				long sheet = tx.insert("world_sheet",
+						cols("campaign_id", campaignId, "location_id", locId, "scale", "COUNTRY", "unit", "MILE",
+								"origin_location_id", locId, "origin_name", "Battery", "extent_ft_json",
+								"{\"west\":-52800,\"east\":52800,\"south\":-52800,\"north\":52800}", "title_json",
+								"{\"text\":\"Battery\"}", "status", "DRAFT", "revision", 1));
+				tx.insert("world_element",
+						cols("campaign_id", campaignId, "sheet_id", sheet, "element_key", "battery-town", "kind",
+								"TOWN", "name", "Battery Town", "geometry_form", "AT", "geometry_ft_json",
+								"{\"at\":[0,0]}", "origin", "INVENTED", "revision", 1));
+				tx.insert("world_element_history",
+						cols("campaign_id", campaignId, "sheet_id", sheet, "element_key", "battery-town", "change_kind",
+								"CREATED", "status", "STANDING", "recorded_day", 1, "recorded_seq", 0));
+				tx.insert("location_fact", cols("campaign_id", campaignId, "location_id", locId, "fact_type", "COASTAL",
+						"target_ref", "", "fact_json", "{\"coastal\":true}", "origin", "INVENTED", "since_day", 0));
 				// Updates and deletes on existing rows.
 				tx.update("character", charId, cols("current_hp", 1, "money_cp", 1, "name", "Renamed", "xp", 300));
 				long beatId = tx.queryOne("SELECT id FROM story_beat WHERE campaign_id = ?", campaignId).orElseThrow()

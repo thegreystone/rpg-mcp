@@ -30,6 +30,7 @@ package se.hirt.mcp.rpg;
 
 import io.quarkiverse.mcp.server.Resource;
 import io.quarkiverse.mcp.server.ResourceResponse;
+import io.quarkiverse.mcp.server.ResourceTemplate;
 import io.quarkiverse.mcp.server.TextResourceContents;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -107,6 +108,7 @@ public class RpgResources {
 		caps.put("living_atlas", true);
 		caps.put("finite_regional_patrols", true);
 		caps.put("interruptible_travel", true);
+		caps.put("vector_world_maps", true);
 		caps.put("compact_tool_surface", true);
 		m.put("capabilities", caps);
 		var optional = new LinkedHashMap<String, Object>();
@@ -136,6 +138,13 @@ public class RpgResources {
 	ResourceResponse mapCatalog() {
 		return new ResourceResponse(TextResourceContents.create("rpg://maps/catalog",
 				Json.write(se.hirt.mcp.rpg.maps.MapPropCatalog.catalog())));
+	}
+
+	@ResourceTemplate(uriTemplate = "rpg://campaigns/{campaign}/sheets/{sheet}/{audience}.svg", name = "world-map-svg", mimeType = "image/svg+xml", description = "On-demand vector SVG render of a campaign world_map sheet at its current revision with default options.")
+	ResourceResponse worldMapSheetSvg(String campaign, String sheet, String audience) {
+		String svg = engine.worldMaps().renderSheetSvgResource(campaign, sheet, audience);
+		String uri = "rpg://campaigns/" + campaign + "/sheets/" + sheet + "/" + audience + ".svg";
+		return new ResourceResponse(TextResourceContents.create(uri, svg));
 	}
 
 	static String classpath(String path) {

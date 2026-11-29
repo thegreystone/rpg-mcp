@@ -30,15 +30,19 @@ class Run4TravelTest {
 			String road = e.db().read(tx -> "connection:" + tx
 					.queryOne("SELECT id FROM location_connection WHERE campaign_id=? ORDER BY id DESC LIMIT 1", cid)
 					.orElseThrow().id());
-			var region = e.maps().begin(op(), c, "REGION",
-					map("name", "The mine road", "geometry", map("bounds_ft", List.of(0, 0, 20000, 20000)), "rooms",
-							List.of(map("key", "home", "location_ref", home, "point_ft", List.of(1000, 1000)),
-									map("key", "mine", "location_ref", mine, "point_ft", List.of(9000, 9000))),
-							"connections",
-							List.of(map("key", "track", "from", "home", "to", "mine", "connection_ref", road)),
-							"features", List.of(map("key", "track", "kind", "ROAD", "graph_ref", "track", "path_ft",
-									List.of(List.of(1000, 1000), List.of(9000, 1000), List.of(9000, 9000))))));
-			e.maps().publish(op(), c, region.get("preparation").toString(), null);
+			String sheet = (String) e.worldMaps()
+					.sheet(op(), c,
+							map("location_ref", home, "scale", "LOCAL", "unit", "FOOT", "origin", "Zero", "extent",
+									map("west", 0, "east", 20000, "south", 0, "north", 20000), "status", "LIVE"))
+					.get("sheet");
+			e.worldMaps().put(op(), c,
+					map("sheet", sheet, "elements", List.of(
+							map("key", "home", "kind", "TOWN", "name", "Home", "location_ref", home, "at",
+									List.of(1000, 1000), "origin", "ESTABLISHED"),
+							map("key", "mine", "kind", "LANDMARK", "name", "Ashcombe Mine", "location_ref", mine, "at",
+									List.of(9000, 9000), "origin", "ESTABLISHED"),
+							map("key", "track", "kind", "ROAD", "connection_ref", road, "curve", "STRAIGHT", "origin",
+									"ESTABLISHED", "via", List.of("home", List.of(9000, 1000), "mine")))));
 			Prepared tavern = prepareRooms(e, c, home, "The Broken Pick"),
 					workings = prepareRooms(e, c, mine, "Mine rooms");
 			String companion = e.runtime().materialize(op(), c, "Guard", "Ansel", null, null, null, home, false)
@@ -181,10 +185,14 @@ class Run4TravelTest {
 		try (Engine e = engine(tempDb("run4-climate-calendar"))) {
 			String c = committedCampaign(e);
 			e.sessions().bootstrap(op(), c, null);
-			var prep = e.maps().begin(op(), c, "REGION",
-					map("name", "Seasonal hills", "geometry", map("bounds_ft", List.of(0, 0, 1000, 1000)), "climate",
-							map("baseline", "TEMPERATE", "season", "AUTUMN", "moisture", "WET")));
-			var published = e.maps().publish(op(), c, prep.get("preparation").toString(), null);
+			long cid = Ref.id(c, "campaign");
+			var published = e.db()
+					.mutate(se.hirt.mcp.rpg.persistence.Database.Mutation.of("legacy_climate_fixture", cid, op(), "GM",
+							Map.of()),
+							tx -> e.maps().publishRegionInTx(tx, cid,
+									map("name", "Seasonal hills", "geometry",
+											map("bounds_ft", List.of(0, 0, 1000, 1000)), "climate",
+											map("baseline", "TEMPERATE", "season", "AUTUMN", "moisture", "WET"))));
 			String mapRef = published.get("map_ref").toString(),
 					atlas = object(published.get("references")).get("atlas").toString();
 			var climate = object(object(published.get("map")).get("document"));

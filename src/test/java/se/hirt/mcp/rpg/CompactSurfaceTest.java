@@ -97,15 +97,15 @@ class CompactSurfaceTest {
 				}
 			}
 		}
-		assertEquals(24, exposed.size(), "Expected 24 consolidated tools, got: " + exposed);
+		assertEquals(25, exposed.size(), "Expected 25 consolidated tools, got: " + exposed);
 		assertEquals(Set.copyOf(ToolOperations.IMPLEMENTED_TOOLS), exposed);
 		assertEquals(Set.of("get_instructions", "render_map"), readOnly);
 		assertEquals(Set.of("restore_checkpoint", "complete_campaign", "apply_gm_override"), destructive);
 		assertTrue(descChars < 16_000, "Tool descriptions grew too large: " + descChars + " chars");
 		assertTrue(argChars < 6_000, "Arg descriptions grew too large: " + argChars + " chars");
 
-		// Every one of the 112 internal operations maps 1-to-1 to a real exposed MCP tool and action.
-		assertEquals(112, ToolOperations.all().size());
+		// Every one of the 120 internal operations maps 1-to-1 to a real exposed MCP tool and action.
+		assertEquals(120, ToolOperations.all().size());
 		Map<String, Set<String>> actionsByTool = new LinkedHashMap<>();
 		for (var entry : ToolOperations.all().entrySet()) {
 			String internal = entry.getKey();
@@ -178,7 +178,7 @@ class CompactSurfaceTest {
 							"Tool " + toolName + " rejected advertised action " + action + ": " + error);
 				}
 			}
-			assertEquals(19, multiActionTools.size(), "Expected 19 multi-action tools");
+			assertEquals(20, multiActionTools.size(), "Expected 20 multi-action tools");
 			for (String toolName : multiActionTools) {
 				ToolResponse bogus = (ToolResponse) methods.get(toolName).invoke(instances.get(toolName),
 						"__BOGUS_ACTION__", null, null, Map.of());
@@ -441,8 +441,10 @@ class CompactSurfaceTest {
 			Map<String, Object> timeline = ok(rpg.chronicle("QUERY_TIMELINE", campaign, null, Map.of("limit", 5)));
 			assertFalse(((List<?>) timeline.get("events")).isEmpty());
 
-			// map_play (FIND)
+			// map_play (FIND) & world_map (SCHEMA)
 			ok(maps.mapPlay("FIND", campaign, null, null));
+			Map<String, Object> wmSchema = ok(maps.worldMap("SCHEMA", null, null, null));
+			assertEquals("atlas-1", wmSchema.get("style"));
 
 			// Missing operation_id on mutating action returns actionable INVALID_ARGUMENT
 			ToolResponse missingOp = rpg.chronicle("RECORD_MEMORY", campaign, null,

@@ -44,7 +44,7 @@ public final class ToolOperations {
 	public static final List<String> IMPLEMENTED_TOOLS = List.of("get_instructions", "session", "campaign_setup",
 			"character_draft", "level_up", "character", "roll_check", "encounter", "spellcasting", "rest_time",
 			"inventory", "economy", "world_travel", "patrols", "narrative", "chronicle", "checkpoints", "rules",
-			"map_preparation", "map_play", "render_map", "restore_checkpoint", "complete_campaign",
+			"map_preparation", "map_play", "world_map", "render_map", "restore_checkpoint", "complete_campaign",
 			"apply_gm_override");
 
 	private static final Map<String, String> INTERNAL_TO_PUBLIC;
@@ -184,6 +184,15 @@ public final class ToolOperations {
 		m.put("get_actor_perception", "map_play:PERCEPTION");
 		m.put("emit_map_sound", "map_play:EMIT_SOUND");
 		m.put("update_map_annotations", "map_play:ANNOTATE");
+		// world_map
+		m.put("world_map_schema", "world_map:SCHEMA");
+		m.put("world_map_facts", "world_map:FACTS");
+		m.put("world_map_sheet", "world_map:SHEET");
+		m.put("world_map_put", "world_map:PUT");
+		m.put("world_map_remove", "world_map:REMOVE");
+		m.put("world_map_get", "world_map:GET");
+		m.put("world_map_check", "world_map:CHECK");
+		m.put("world_map_describe", "world_map:DESCRIBE");
 
 		INTERNAL_TO_PUBLIC = Collections.unmodifiableMap(m);
 		var reverse = new LinkedHashMap<String, String>();

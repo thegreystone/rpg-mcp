@@ -21,17 +21,16 @@ class WorldBelievabilityTest {
 					e.db().read(tx -> tx.count("SELECT COUNT(*) FROM map_atlas WHERE campaign_id=?", cid)).longValue());
 			var resumed = e.sessions().bootstrap(op(), c, null);
 			var world = m(resumed.get("world_maps"));
-			assertEquals("PREPARATION_REQUIRED", world.get("status"));
-			String prep = world.get("preparation").toString();
-			String proposal = Json.write(e.maps().get(c, prep));
-			assertFalse(proposal.contains("Alderford"));
-			assertFalse(proposal.contains("Highmere"));
-			assertFalse(proposal.contains("Silver River"));
-			assertFalse(proposal.contains("Oldwood"));
-			assertTrue(proposal.contains("Bellhaven"));
-			assertTrue(proposal.contains("authoring_requirements"));
-			assertEquals(prep, m(e.sessions().bootstrap(op(), c, null).get("world_maps")).get("preparation"));
-			assertThrows(se.hirt.mcp.rpg.protocol.RpgException.class, () -> e.maps().publish(op(), c, prep, null));
+			assertEquals("SHEET_NEEDED", world.get("status"));
+			assertEquals("world_map:FACTS", world.get("next_operation"));
+			String opening = e.db().read(tx -> "location:" + tx.get("campaign", cid).lng("current_location_id"));
+			String facts = Json.write(e.worldMaps().facts(c, map("location", opening)));
+			assertFalse(facts.contains("Alderford"));
+			assertFalse(facts.contains("Highmere"));
+			assertFalse(facts.contains("Silver River"));
+			assertFalse(facts.contains("Oldwood"));
+			assertTrue(facts.contains("Bellhaven"));
+			assertEquals("SHEET_NEEDED", m(e.sessions().bootstrap(op(), c, null).get("world_maps")).get("status"));
 		}
 	}
 
@@ -42,21 +41,31 @@ class WorldBelievabilityTest {
 			e.sessions().bootstrap(op(), c, null);
 			long cid = Ref.id(c, "campaign");
 			String opening = e.db().read(tx -> "location:" + tx.get("campaign", cid).lng("current_location_id"));
-			var draft = e.maps().begin(op(), c, "REGION", map("name", "Bellhaven road country", "rooms",
-					List.of(map("key", "opening", "name", "Bellhaven", "location_ref", opening),
-							map("key", "mine", "name", "Harrow Mine")),
-					"connections",
-					List.of(map("key", "mine-road", "from", "opening", "to", "mine", "kind", "ROAD", "visibility",
-							"PARTY_KNOWN", "travel_minutes", 60, "distance_miles", 16000d / 5280)),
-					"geometry", map("bounds_ft", List.of(0, 0, 20000, 20000)), "features",
-					List.of(map("key", "mine-road", "kind", "ROAD", "graph_ref", "mine-road", "path_ft",
-							List.of(List.of(1000, 1000), List.of(17000, 1000)), "width_ft", 10, "visibility",
-							"PARTY_KNOWN"),
-							map("key", "harrow-wood", "kind", "FOREST", "polygon_ft",
-									List.of(List.of(0, 0), List.of(20000, 0), List.of(20000, 990), List.of(0, 990)),
-									"visibility", "PARTY_KNOWN"))));
-			var published = e.maps().publish(op(), c, draft.get("preparation").toString(), null);
-			String target = m(published.get("references")).get("room:mine").toString();
+			String target = e.world()
+					.materialize(op(), c, null,
+							map("name", "Harrow Mine", "kind", "SITE", "connections",
+									List.of(map("to", opening, "kind", "ROAD", "visibility", "PARTY_KNOWN",
+											"travel_minutes", 60, "distance_miles", 16000d / 5280))),
+							"GM")
+					.get("ref").toString();
+			String conn = e.db().read(tx -> "connection:" + tx
+					.queryOne("SELECT id FROM location_connection WHERE campaign_id=? ORDER BY id DESC LIMIT 1", cid)
+					.orElseThrow().id());
+			String sheet = (String) e.worldMaps()
+					.sheet(op(), c,
+							map("location_ref", opening, "scale", "LOCAL", "unit", "FOOT", "origin", "Zero", "extent",
+									map("west", 0, "east", 20000, "south", 0, "north", 20000), "status", "LIVE"))
+					.get("sheet");
+			e.worldMaps().put(op(), c,
+					map("sheet", sheet, "elements", List.of(
+							map("key", "opening", "kind", "TOWN", "name", "Bellhaven", "location_ref", opening, "at",
+									List.of(1000, 1000), "origin", "ESTABLISHED"),
+							map("key", "mine", "kind", "LANDMARK", "name", "Harrow Mine", "location_ref", target, "at",
+									List.of(17000, 1000), "origin", "ESTABLISHED"),
+							map("key", "mine-road", "kind", "ROAD", "connection_ref", conn, "curve", "STRAIGHT",
+									"width", 10, "origin", "ESTABLISHED", "via", List.of("opening", "mine")),
+							map("key", "harrow-wood", "kind", "FOREST", "origin", "ESTABLISHED", "outline",
+									List.of(List.of(0, 0), List.of(20000, 0), List.of(20000, 990), List.of(0, 990))))));
 			new TravelJourneyService(e.db(), e.roller()).defineRisk(op(), c, "DEFAULT",
 					map("frequency_seconds", 60, "chance_percent", 0, "authored_at_fraction", .5, "terrain", "forest"));
 			var stopped = e.world().move(op(), c, target, null, false, null, "Follow the authored mine road");

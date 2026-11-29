@@ -60,6 +60,7 @@ public final class SrdTool {
 		case "build-creatures" -> new BuildCreatures(SrdText.load(src)).run(seedDir().resolve("creatures.json"));
 		case "build-magic-items" ->
 			new BuildMagicItems(SrdText.readRaw(src)).run(seedDir().resolve("magic-items.json"));
+		case "extract-font" -> FontOutlineExtractor.run(src, cartoDir());
 		default -> usage();
 		}
 	}
@@ -69,15 +70,22 @@ public final class SrdTool {
 	 * working directory.
 	 */
 	static Path seedDir() {
+		return repoRoot().resolve("src/main/resources/seed/srd5e");
+	}
+
+	static Path cartoDir() {
+		return repoRoot().resolve("src/main/resources/carto");
+	}
+
+	private static Path repoRoot() {
 		Path here = Paths.get(System.getProperty("rpg.tools.dir", System.getProperty("user.dir"))).toAbsolutePath();
 		// Invoked either from the repository root (mvn -f tools/pom.xml) or from tools/ itself.
-		Path root = here.getFileName().toString().equals("tools") ? here.getParent() : here;
-		return root.resolve("src/main/resources/seed/srd5e");
+		return here.getFileName().toString().equals("tools") ? here.getParent() : here;
 	}
 
 	private static void usage() {
 		System.err.println(
-				"usage: SrdTool extract <pdf> | verify <pdf|srd.txt> | build-rules <pdf|srd.txt> | build-creatures <pdf|srd.txt> | build-magic-items <pdf|srd.txt>");
+				"usage: SrdTool extract <pdf> | verify <pdf|srd.txt> | build-rules <pdf|srd.txt> | build-creatures <pdf|srd.txt> | build-magic-items <pdf|srd.txt> | extract-font <font-dir>");
 		System.exit(2);
 	}
 }

@@ -70,6 +70,108 @@ public final class PngCodec {
 	}
 
 	/**
+	 * Encodes an opaque raster as 8-bit RGB (colour type 2), choosing the smaller compressed
+	 * payload between unfiltered scanlines (optimal for flat-colour vector art) and per-row
+	 * adaptive PNG filtering (optimal for densely textured maps).
+	 */
+	public static byte[] encodeRgb(Raster raster) {
+		try {
+			int w = raster.width();
+			int h = raster.height();
+			byte[] idatNone = compressRgbNone(w, h, raster.pixels());
+			byte[] idatAdaptive = compressRgbAdaptive(w, h, raster.pixels());
+			byte[] idat = idatNone.length <= idatAdaptive.length ? idatNone : idatAdaptive;
+
+			var bytes = new ByteArrayOutputStream(idat.length + 64);
+			var out = new DataOutputStream(bytes);
+			out.write(SIGNATURE);
+			var header = new ByteArrayOutputStream();
+			var hd = new DataOutputStream(header);
+			hd.writeInt(w);
+			hd.writeInt(h);
+			hd.write(new byte[] {8, 2, 0, 0, 0});
+			chunk(out, "IHDR", header.toByteArray());
+			chunk(out, "IDAT", idat);
+			chunk(out, "IEND", new byte[0]);
+			return bytes.toByteArray();
+		} catch (IOException e) {
+			throw new IllegalStateException("PNG RGB encoding failed.", e);
+		}
+	}
+
+	private static byte[] compressRgbNone(int w, int h, int[] px) throws IOException {
+		byte[] row = new byte[w * 3 + 1];
+		var compressed = new ByteArrayOutputStream();
+		try (var z = new DeflaterOutputStream(compressed)) {
+			for (int y = 0; y < h; y++) {
+				int rowOff = y * w;
+				for (int x = 0; x < w; x++) {
+					int color = px[rowOff + x];
+					int i = x * 3 + 1;
+					row[i] = (byte) (color >>> 16);
+					row[i + 1] = (byte) (color >>> 8);
+					row[i + 2] = (byte) color;
+				}
+				z.write(row);
+			}
+		}
+		return compressed.toByteArray();
+	}
+
+	private static byte[] compressRgbAdaptive(int w, int h, int[] px) throws IOException {
+		int stride = w * 3;
+		byte[] prev = new byte[stride];
+		byte[] curr = new byte[stride];
+		byte[][] candidates = new byte[5][stride];
+		var compressed = new ByteArrayOutputStream();
+		try (var z = new DeflaterOutputStream(compressed)) {
+			for (int y = 0; y < h; y++) {
+				int rowOff = y * w;
+				for (int x = 0; x < w; x++) {
+					int color = px[rowOff + x];
+					int i = x * 3;
+					curr[i] = (byte) (color >>> 16);
+					curr[i + 1] = (byte) (color >>> 8);
+					curr[i + 2] = (byte) color;
+				}
+				int bestFilter = 0;
+				long bestScore = Long.MAX_VALUE;
+				for (int f = 0; f < 5; f++) {
+					byte[] cand = candidates[f];
+					long score = 0;
+					for (int i = 0; i < stride; i++) {
+						int raw = curr[i] & 0xFF;
+						int left = i >= 3 ? curr[i - 3] & 0xFF : 0;
+						int up = prev[i] & 0xFF;
+						int upLeft = i >= 3 ? prev[i - 3] & 0xFF : 0;
+						int pred = switch (f) {
+						case 0 -> 0;
+						case 1 -> left;
+						case 2 -> up;
+						case 3 -> (left + up) >>> 1;
+						case 4 -> paeth(left, up, upLeft);
+						default -> 0;
+						};
+						byte diff = (byte) (raw - pred);
+						cand[i] = diff;
+						score += Math.abs((int) diff);
+					}
+					if (score < bestScore) {
+						bestScore = score;
+						bestFilter = f;
+					}
+				}
+				z.write(bestFilter);
+				z.write(candidates[bestFilter]);
+				byte[] swap = prev;
+				prev = curr;
+				curr = swap;
+			}
+		}
+		return compressed.toByteArray();
+	}
+
+	/**
 	 * Accepts noninterlaced, eight-bit RGB, RGBA, grayscale and indexed PNGs; rejects other inputs.
 	 */
 	public static Raster decode(byte[] encoded) {

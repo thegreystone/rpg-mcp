@@ -947,12 +947,11 @@ public final class TravelJourneyService {
 		String scope = String.valueOf(policy.getOrDefault("_scope_ref", "DEFAULT"));
 		if (!scope.startsWith("connection:"))
 			return Math.round(total * fraction);
-		Row edge = tx.get("location_connection", Ref.id(scope, Ref.CONNECTION));
-		Row feature = se.hirt.mcp.rpg.maps.MapAuthoringService.regionalFeature(tx, journey.lng("campaign_id"), scope)
-				.orElse(null);
-		String authoredFrom = feature == null ? Ref.of(Ref.LOCATION, edge.lng("location_a_id"))
-				: String.valueOf(feature.map("properties_json").getOrDefault("from_location_ref",
-						Ref.of(Ref.LOCATION, edge.lng("location_a_id"))));
+		long connId = Ref.id(scope, Ref.CONNECTION);
+		Row edge = tx.get("location_connection", connId);
+		var route = se.hirt.mcp.rpg.maps.WorldGeography.route(tx, journey.lng("campaign_id"), connId).orElse(null);
+		String authoredFrom = route == null ? Ref.of(Ref.LOCATION, edge.lng("location_a_id"))
+				: Ref.of(Ref.LOCATION, route.startLocationId());
 		List<Map<String, Object>> legs = se.hirt.mcp.rpg.maps.SceneService.maps(journey.list("route_json"));
 		double weight = legs.stream().mapToDouble(leg -> ((Number) leg.getOrDefault("minutes", 60)).doubleValue())
 				.sum(), before = 0;
@@ -1024,17 +1023,17 @@ public final class TravelJourneyService {
 			return Map.of();
 		Map<String, Object> anchor = anchor(journey, journey.lng("elapsed_seconds"));
 		Object connection = anchor.get("connection_ref");
-		Row feature = connection == null ? null : se.hirt.mcp.rpg.maps.MapAuthoringService
-				.regionalFeature(tx, cid, String.valueOf(connection)).orElse(null);
-		List<List<Double>> worldPath = feature == null ? List.of()
-				: coordinates(feature.map("geometry_json").get("coordinates"));
+		se.hirt.mcp.rpg.maps.WorldGeography.RouteResult route = connection == null ? null
+				: se.hirt.mcp.rpg.maps.WorldGeography.route(tx, cid, Ref.id(connection.toString(), Ref.CONNECTION))
+						.orElse(null);
+		List<List<Double>> worldPath = route == null ? List.of() : route.pathFt();
 		double fraction = anchor.get("leg_fraction") instanceof Number n ? n.doubleValue() : .5;
 		boolean reverse = false;
 		if (connection != null) {
 			Row edge = tx.get("location_connection", Ref.id(connection.toString(), Ref.CONNECTION));
 			for (Map<String, Object> leg : se.hirt.mcp.rpg.maps.SceneService.maps(journey.list("route_json")))
 				if (connection.equals(leg.get("connection_ref"))) {
-					Object pathFrom = feature == null ? null : feature.map("properties_json").get("from_location_ref");
+					String pathFrom = route == null ? null : Ref.of(Ref.LOCATION, route.startLocationId());
 					reverse = pathFrom == null
 							? Ref.id(leg.getOrDefault("connection_from", leg.get("from")).toString(),
 									Ref.LOCATION) == edge.lng("location_b_id")
@@ -1053,6 +1052,9 @@ public final class TravelJourneyService {
 				false, "material", "GRASS")));
 		document.put("journey_ref", "journey:" + journey.id());
 		document.put("route_anchor", anchor);
+		if (route != null) {
+			document.put("frame_ref", route.frameRef());
+		}
 		document.put("world_origin_ft", List.of(ox, oy));
 		document.put("journey_world_anchor_ft", List.of(world[0], world[1]));
 		document.put("journey_entry_origin_ft", List.of(50, 50));
@@ -1066,31 +1068,19 @@ public final class TravelJourneyService {
 		List<List<Double>> localPath = worldPath.size() < 2 ? List.of(List.of(0d, 50d), List.of(100d, 50d))
 				: worldPath.stream().map(p -> List.of(p.get(0) - ox, p.get(1) - oy)).toList();
 		document.put("route_world_path_ft", worldPath);
-		double width = feature == null ? 10 : se.hirt.mcp.rpg.maps.SceneService
-				.number(feature.map("properties_json"), "width_ft", 10).doubleValue();
+		double width = route == null ? 10 : route.widthFt();
 		List<Map<String, Object>> localRoads = se.hirt.mcp.rpg.maps.TacticalGeography.clip(
 				List.of(Map.of("kind", "ROAD", "path_ft", localPath, "width_ft", width)), List.of(0d, 0d, 100d, 100d));
 		document.put("roads", localRoads);
 		document.put("route_path_ft", localRoads.isEmpty() ? List.of() : localRoads.getFirst().get("path_ft"));
 		var terrain = new ArrayList<Map<String, Object>>();
-		if (feature != null)
-			for (Row region : tx.query(
-					"SELECT * FROM map_feature WHERE campaign_id=? AND atlas_id=? AND UPPER(kind) IN ('FOREST','FIELD','GRASSLAND','WATER','LAKE','RIVER','MOUNTAIN','HILL') ORDER BY id LIMIT 128",
-					cid, feature.lng("atlas_id"))) {
-				Map<String, Object> geometry = region.map("geometry_json");
-				List<List<Double>> points = coordinates(geometry.get("coordinates"));
-				if (points.isEmpty())
-					continue;
-				List<List<Double>> local = points.stream().map(p -> List.of(p.get(0) - ox, p.get(1) - oy)).toList();
-				var item = new LinkedHashMap<String, Object>();
-				item.put("kind", region.str("kind"));
-				item.put("material", region.str("kind"));
-				item.put("PATH".equals(geometry.get("type")) ? "path_ft" : "polygon_ft", local);
-				if (region.map("properties_json").get("width_ft") != null)
-					item.put("width_ft", region.map("properties_json").get("width_ft"));
-				terrain.add(item);
+		if (route != null) {
+			for (var tf : se.hirt.mcp.rpg.maps.WorldGeography.terrainNear(tx, cid, route.frameRef(), ox, oy, ox + 100,
+					oy + 100)) {
+				terrain.add(tf.toLocalFeature(ox, oy));
 			}
-		if (feature == null && "forest".equalsIgnoreCase(String.valueOf(journey.map("policy_json").get("terrain")))) {
+		}
+		if (route == null && "forest".equalsIgnoreCase(String.valueOf(journey.map("policy_json").get("terrain")))) {
 			terrain.add(Map.of("kind", "FOREST", "polygon_ft",
 					List.of(List.of(0, 0), List.of(100, 0), List.of(100, 40), List.of(0, 40))));
 			terrain.add(Map.of("kind", "FOREST", "polygon_ft",

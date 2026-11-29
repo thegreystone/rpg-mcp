@@ -51,7 +51,8 @@ public final class Tables {
 			"world_event", "pending_transaction", "roll", "account", "cash_flow", "cash_flow_run", "chronicle",
 			"map_atlas", "map_preparation", "map_scene", "map_actor", "map_object", "map_observation", "map_feature",
 			"map_asset", "timeline_event", "action_progress", "patrol_plan", "travel_risk", "travel_journey",
-			"travel_exposure", "travel_check", "tactical_control");
+			"travel_exposure", "travel_check", "tactical_control", "world_sheet", "world_element",
+			"world_element_history", "location_fact");
 
 	public static final Set<String> REWINDABLE_SET = Set.copyOf(REWINDABLE);
 

@@ -163,16 +163,19 @@ class Run9TravelTest {
 			String junction = site(e, campaign, "Junction", home, 10);
 			mine = site(e, campaign, "Mine", junction, 50);
 			road = road(e, campaign, junction, mine);
-			var prep = e.maps().begin(op(), campaign, "REGION",
-					map("name", "Authored road orientation", "geometry", map("bounds_ft", List.of(0, 0, 20000, 20000)),
-							"rooms",
-							List.of(map("key", "mine", "location_ref", mine, "point_ft", List.of(9000, 9000)),
-									map("key", "junction", "location_ref", junction, "point_ft", List.of(1000, 1000))),
-							"connections",
-							List.of(map("key", "track", "from", "mine", "to", "junction", "connection_ref", road)),
-							"features", List.of(map("key", "track", "kind", "ROAD", "graph_ref", "track", "path_ft",
-									List.of(List.of(9000, 9000), List.of(9000, 1000), List.of(1000, 1000))))));
-			e.maps().publish(op(), campaign, prep.get("preparation").toString(), null);
+			String sheet = (String) e.worldMaps()
+					.sheet(op(), campaign,
+							map("location_ref", home, "scale", "LOCAL", "unit", "FOOT", "origin", "Zero", "extent",
+									map("west", 0, "east", 20000, "south", 0, "north", 20000), "status", "LIVE"))
+					.get("sheet");
+			e.worldMaps().put(op(), campaign,
+					map("sheet", sheet, "elements", List.of(
+							map("key", "mine", "kind", "LANDMARK", "name", "Mine", "location_ref", mine, "at",
+									List.of(9000, 9000), "origin", "ESTABLISHED"),
+							map("key", "junction", "kind", "LANDMARK", "name", "Junction", "location_ref", junction,
+									"at", List.of(1000, 1000), "origin", "ESTABLISHED"),
+							map("key", "track", "kind", "ROAD", "connection_ref", road, "curve", "STRAIGHT", "origin",
+									"ESTABLISHED", "via", List.of("mine", List.of(9000, 1000), "junction")))));
 			quiet(e, campaign);
 			journeys(e).defineRisk(op(), campaign, road,
 					map("authored_at_fraction", .25, "frequency_seconds", 3600, "chance_percent", 0));

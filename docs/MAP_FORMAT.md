@@ -1,10 +1,11 @@
 # Map format and outdoor cartography
 
-Status: shared design and broader format targets. Dungeon/scene authoring and regional atlas support
-are implemented; this document also describes extensions beyond that baseline. See
+Status: implemented for both tactical grids (`map_preparation`/`map_play`) and declarative vector
+world/settlement/site sheets (`world_map`, renderer `vector-1`, style `atlas-1`). See
 [MAP_USAGE.md](MAP_USAGE.md) for the accepted tool payloads and [BACKLOG.md](BACKLOG.md) for remaining
-extensions. Regional publication integrates
-with campaign setup and sourced legacy completion. Detailed settlement helpers remain a later extension.
+extensions. Declarative `world_map` sheets cover `COUNTRY`, `LOCAL`, `SETTLEMENT` and `SITE` scales,
+living-document temporal history (`as_of`, `changed_since`), procedural town fabric and landmark templates,
+and integrate directly with campaign setup, travel routes and legacy `REGION` conversion.
 See the [player experience review](DESIGN.md#204-player-experience-priorities) for proposed priorities
 around discovery, journey pacing, readable interaction and the party's remembered places.
 
@@ -631,6 +632,16 @@ Journal new reports, discoveries, knowledge corrections, identity resolution and
 changes. Refresh affected labels/markers and render revisions after a knowledge update. Fresh sessions
 recover both the known map and its uncertainty; checkpoint restoration recovers the knowledge and
 geography appropriate to that branch. Expanding the atlas does not regenerate established areas.
+
+For declarative vector sheets (`world_map`), lifecycle evolution is persisted directly in
+`world_element` + `world_element_history` (all rewindable on checkpoint restore): elements transition
+through `PLANNED` → `FOOTINGS` → `BUILDING` → `STANDING` → `DAMAGED` → `RUINED` → `GONE` (and dated
+`population` updates) with `since`, `until`, `due`/`due_label`, and `replaces`/`extends` lineage.
+`render_map(sheet:N, options: {as_of})` draws historical snapshots from the same 4-primitive vector
+`DrawingList` (omitting `PLANNED`/`GONE`, dashing `FOOTINGS`, scaffolding `BUILDING`, breaking `RUINED`),
+while `world_map:GET {changed_since}` lists additions, edits and `GONE` elements (omitting `REMOVE`
+drafting corrections) and `world_map:CHECK` flags `OVERDUE_WORK`, `BUILT_ON_OCCUPIED`, `UNDATED_CHANGE`
+and `DRAWING_STALE`.
 
 ## Coordinate-based points of interest and re-rendering
 

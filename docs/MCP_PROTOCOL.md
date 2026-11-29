@@ -134,6 +134,7 @@ optional_capabilities:
   map_images: true
   map_text_fallback: true
   portable_map_bundles: true
+  vector_world_maps: true
   remote_transport: false
 limits:
   maximum_page_size: 100
@@ -149,7 +150,7 @@ Clients MUST ignore unknown response fields and MUST NOT assume they understand 
 ### 5.1 Typed references
 
 Persisted entities use numeric primary keys internally and typed references `<entity-type>:<positive-integer>` at the
-boundary: `campaign:1`, `character:4`, `location:7`, `event:42`, `encounter:3`, `checkpoint:2`, `content:5`, `want:8`.
+boundary: `campaign:1`, `character:4`, `location:7`, `sheet:1`, `event:42`, `encounter:3`, `checkpoint:2`, `content:5`, `want:8`.
 References are opaque; clients MUST NOT infer ordering, ownership or mutability from the number.
 
 The server assigns each character want a stable `want:N` reference, independent of its note, status or position in a
@@ -1926,6 +1927,12 @@ Exceptional and transactional
 This is a semantic inventory, not a first-milestone requirement. A server claiming complete protocol `0.1` gameplay
 support MUST implement the machine-readable schemas and the lifecycle in §25. With the `director` capability disabled a
 server remains conformant for the other families; 25.7 and 25.8 apply only when it is enabled.
+
+Servers advertising `optional_capabilities.vector_world_maps: true` additionally expose declarative vector cartography
+via `world_map` (`SCHEMA`, `FACTS`, `SHEET`, `PUT`, `REMOVE`, `GET`, `CHECK`, `DESCRIBE` — including `as_of` /
+`changed_since` living-document history), accept `sheet:N` references (with `format: PNG|SVG|BOTH`, `window` and
+`as_of`) in `render_map`, and serve live default SVGs through the
+`rpg://campaigns/{campaign}/sheets/{sheet}/{audience}.svg` resource template.
 
 ---
 
