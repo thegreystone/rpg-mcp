@@ -184,11 +184,11 @@ It should check the connection and tell you whether you have saved campaigns or 
 
 ### Tool approvals (allow-listing)
 
-Because the 19 domain tools bundle read and mutating actions under one name (for example `character:PARTY` and `rules:SEARCH`), clients that only auto-approve `readOnlyHint = true` tools (`get_instructions`, `render_map`) will prompt on routine lookups unless you allow-list the gameplay tools.
+Because the 20 domain tools bundle read and mutating actions under one name (for example `character:PARTY` and `rules:SEARCH`), clients that only auto-approve `readOnlyHint = true` tools (`get_instructions`, `render_map`) will prompt on routine lookups unless you allow-list the gameplay tools.
 
-Every destructive operation is isolated on its own `destructiveHint = true` standalone tool — `restore_checkpoint`, `complete_campaign` and `apply_gm_override` — while all other mutations are journaled and rewindable. You can safely allow-list the 21 non-destructive tools and keep confirmation prompts on those three destructive boundaries:
+Every destructive operation is isolated on its own `destructiveHint = true` standalone tool — `restore_checkpoint`, `complete_campaign` and `apply_gm_override` — while all other mutations are journaled and rewindable. You can safely allow-list the 22 non-destructive tools and keep confirmation prompts on those three destructive boundaries:
 
-- **Claude Code:** approve the routine RPG tools in `/permissions` (or add `mcp__rpg__<tool>` / `mcp__plugin_rpg-mcp_rpg-mcp__<tool>` entries in `~/.claude/settings.json` for `get_instructions`, `render_map`, `session`, `campaign_setup`, `character_draft`, `level_up`, `character`, `roll_check`, `encounter`, `spellcasting`, `rest_time`, `inventory`, `economy`, `world_travel`, `patrols`, `narrative`, `chronicle`, `checkpoints`, `rules`, `map_preparation`, `map_play`), leaving `restore_checkpoint`, `complete_campaign` and `apply_gm_override` unapproved so they always ask.
+- **Claude Code:** approve the routine RPG tools in `/permissions` (or add `mcp__rpg__<tool>` / `mcp__plugin_rpg-mcp_rpg-mcp__<tool>` entries in `~/.claude/settings.json` for `get_instructions`, `render_map`, `session`, `campaign_setup`, `character_draft`, `level_up`, `character`, `roll_check`, `encounter`, `spellcasting`, `rest_time`, `inventory`, `economy`, `world_travel`, `patrols`, `narrative`, `chronicle`, `checkpoints`, `rules`, `map_preparation`, `map_play`, `world_map`), leaving `restore_checkpoint`, `complete_campaign` and `apply_gm_override` unapproved so they always ask.
 - **Claude Desktop / Codex:** choose *"Always allow"* for the non-destructive tools as they appear (or configure per-tool approval rules in Codex) while keeping confirmation on the three destructive tools.
 
 ---

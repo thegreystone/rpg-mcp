@@ -49,7 +49,7 @@ and topic index into context, followed by `session:STATE`, which returns compact
 are pulled on demand. Startup requires no MCP resource reader or client-specific prompt. Only `get_instructions` and
 `render_map` carry `readOnlyHint = true` (consolidated domain tools mix reads and mutations); all destructive
 operations live on standalone `destructiveHint = true` tools (`restore_checkpoint`, `complete_campaign`,
-`apply_gm_override`) so clients can safely allow-list the 21 non-destructive tools (see the
+`apply_gm_override`) so clients can safely allow-list the 22 non-destructive tools (see the
 [README](../README.md#tool-approvals-allow-listing)).
 
 Not yet implemented (`CAPABILITY_UNAVAILABLE`, or `false` in `rpg://protocol/capabilities`): Counterspell, Ready
@@ -99,7 +99,7 @@ after every seed edit; the SRD is the reference, not recollection.
 
 ### Cartography font outlines & golden hashes
 
-Both overland/settlement `world_map` sheets (`WorldCartographer`) and tactical `SCENE`/`DUNGEON` maps
+Both overland/settlement `world_map` sheets (`Cartographer`) and tactical `SCENE`/`DUNGEON` maps
 (`TacticalCartographer` + `TacticalProps`, supported during authoring by `MapLayoutHelpers`, `MapBuildingGrammars` and
 `MapArchitectureLinter`) share the declarative vector pipeline under `se.hirt.mcp.rpg.maps.carto`,
 rendering with zero `java.awt`/`javax.imageio` dependencies using a bundled SIL OFL 1.1 quadratic outline table at
@@ -256,9 +256,9 @@ entry does not change.
 
 **Updating the pins** after a release has been published *and* `Sign-Release.ps1` has re-packed the universal
 bundle: change the version in the bundle URL in `plugin/.claude-plugin/plugin.json`, and `RELEASE_VERSION`
-in `plugin-codex/scripts/rpg-mcp.mjs`. Increment `version` in `plugin-codex/.codex-plugin/plugin.json` for
-each Codex package change; packaging-only releases can keep the existing native release pin (plugin
-0.2.1 uses native 0.2.0). Run `claude plugin validate ./plugin` and
+in `plugin-codex/scripts/rpg-mcp.mjs`. Increment `version` in `plugin-codex/.codex-plugin/plugin.json` and
+`plugin-codex/.antigravity-plugin/plugin.json` for each Codex package change; packaging-only releases can keep
+the existing native release pin (plugin 0.2.1 uses native 0.2.0). Run `claude plugin validate ./plugin` and
 `node --test plugin-codex/tests`, push, and users pick
 the change up with `claude plugin update rpg-mcp@hirt-ai-plugins` or a Codex marketplace refresh. Both skills
 only point the model at `get_instructions`; the guide itself stays in the server, so a protocol change rarely
