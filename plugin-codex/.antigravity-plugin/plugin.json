@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "rpg-mcp",
   "displayName": "RPG MCP",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A persistent, rules-aware RPG engine (SRD 5.2.1) that turns your AI into a game master for campaigns that last for years.",
   "logo": "assets/icon.png",
   "suggestedPrompts": [
