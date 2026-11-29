@@ -57,6 +57,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -883,23 +884,113 @@ public final class WorldMapService {
 		long cid = campaign.id();
 		var violations = new ArrayList<Violation>();
 
+		// Optional multi-tile neighbor anchor: adjacent_to: {sheet: "sheet:N", side: "NORTH"|"SOUTH"|"EAST"|"WEST"}
+		Row neighborSheet = null;
+		String neighborSide = null;
+		if (params.get("adjacent_to") instanceof Map<?, ?> adjRaw) {
+			String nRef = adjRaw.get("sheet") instanceof String s ? s.trim() : null;
+			String nSide = adjRaw.get("side") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : null;
+			if (nRef == null || nRef.isBlank()) {
+				violations.add(new Violation("adjacent_to.sheet", "REQUIRED",
+						"adjacent_to.sheet is required (e.g. 'sheet:1')."));
+			} else {
+				try {
+					neighborSheet = requireSheet(tx, cid, nRef);
+				} catch (RpgException e) {
+					violations.add(new Violation("adjacent_to.sheet", "NOT_FOUND", e.getMessage()));
+				}
+			}
+			if (nSide == null || !List.of("NORTH", "SOUTH", "EAST", "WEST", "N", "S", "E", "W").contains(nSide)) {
+				violations.add(new Violation("adjacent_to.side", "INVALID_ENUM",
+						"adjacent_to.side must be NORTH, SOUTH, EAST or WEST."));
+			} else {
+				neighborSide = switch (nSide) {
+				case "N" -> "NORTH";
+				case "S" -> "SOUTH";
+				case "E" -> "EAST";
+				case "W" -> "WEST";
+				default -> nSide;
+				};
+			}
+		}
+
+		String rawScale = str(params, "scale");
+		if ((rawScale == null || rawScale.isBlank()) && neighborSheet != null) {
+			rawScale = neighborSheet.str("scale");
+		}
+		Scale scale = CartoSchema.parseScale(rawScale, violations, "scale");
+
+		String rawUnit = str(params, "unit");
+		if ((rawUnit == null || rawUnit.isBlank()) && neighborSheet != null) {
+			rawUnit = neighborSheet.str("unit");
+		}
+		Unit unit = CartoSchema.parseUnit(rawUnit, scale, violations, "unit");
+
+		ExtentFt extentFt;
+		if (params.get("extent") == null && neighborSheet != null && unit != null) {
+			ExtentFt nExt = readExtentFt(neighborSheet);
+			double halfW = nExt.width() * 0.5;
+			double halfH = nExt.height() * 0.5;
+			extentFt = new ExtentFt(-halfW, halfW, -halfH, halfH);
+		} else {
+			extentFt = parseExtent(params.get("extent"), unit == null ? Unit.MILE : unit, violations, "extent");
+		}
+
 		String locRef = str(params, "location_ref");
 		if (locRef == null || locRef.isBlank()) {
 			locRef = str(params, "location");
 		}
 		Long locationId = null;
 		Row locationRow = null;
+		Map<String, Object> prelimTitle = parseTitle(params.get("title"), "", new ArrayList<>());
+		String prelimTitleText = str(prelimTitle, "text");
 		if (locRef == null || locRef.isBlank()) {
-			violations.add(new Violation("location_ref", "REQUIRED", "location_ref is required (e.g. 'location:1')."));
+			if (neighborSheet != null && violations.isEmpty()) {
+				// Auto-materialize a sibling REGION location for this expansion tile so each tile can go LIVE cleanly
+				Row neighborLoc = tx.find("location", neighborSheet.lng("location_id")).orElse(null);
+				String regName = (prelimTitleText != null && !prelimTitleText.isBlank()) ? prelimTitleText
+						: (neighborLoc != null ? neighborLoc.str("name") + " (" + neighborSide + ")"
+								: neighborSide + " Region");
+				var locCols = new LinkedHashMap<String, Object>();
+				locCols.put("campaign_id", cid);
+				locCols.put("kind", "REGION");
+				locCols.put("parent_id", neighborLoc != null ? neighborLoc.get("parent_id") : null);
+				locCols.put("name", regName);
+				locCols.put("description",
+						"Regional map tile (" + neighborSide + " of " + Ref.of(Ref.SHEET, neighborSheet.id()) + ").");
+				locCols.put("materialization", "MATERIALIZED");
+				locCols.put("revision", 0L);
+				locationId = tx.insert("location", locCols);
+				locationRow = tx.get("location", locationId);
+			} else {
+				violations.add(
+						new Violation("location_ref", "REQUIRED", "location_ref is required (e.g. 'location:1')."));
+			}
 		} else {
 			locationRow = loadCampaignLocation(tx, cid, locRef, violations, "location_ref");
 			if (locationRow != null) {
 				locationId = locationRow.id();
+				// If adjacent_to is expanding a tile and the caller passed the same location_ref that already owns
+				// the neighbor sheet at this scale, create a child REGION under it so LIVE sheets never collide!
+				if (neighborSheet != null && scale != null
+						&& Objects.equals(locationId, neighborSheet.lng("location_id"))) {
+					String regName = (prelimTitleText != null && !prelimTitleText.isBlank()) ? prelimTitleText
+							: locationRow.str("name") + " (" + neighborSide + ")";
+					var locCols = new LinkedHashMap<String, Object>();
+					locCols.put("campaign_id", cid);
+					locCols.put("kind", "REGION");
+					locCols.put("parent_id",
+							"REGION".equals(locationRow.str("kind")) ? locationId : locationRow.get("parent_id"));
+					locCols.put("name", regName);
+					locCols.put("description", "Regional map tile (" + neighborSide + " of "
+							+ Ref.of(Ref.SHEET, neighborSheet.id()) + ").");
+					locCols.put("materialization", "MATERIALIZED");
+					locCols.put("revision", 0L);
+					locationId = tx.insert("location", locCols);
+					locationRow = tx.get("location", locationId);
+				}
 			}
 		}
-
-		Scale scale = CartoSchema.parseScale(str(params, "scale"), violations, "scale");
-		Unit unit = CartoSchema.parseUnit(str(params, "unit"), scale, violations, "unit");
 
 		Long originLocId = null;
 		String originName = "";
@@ -919,13 +1010,40 @@ public final class WorldMapService {
 			originName = originRaw.trim();
 		}
 
-		ExtentFt extentFt = parseExtent(params.get("extent"), unit == null ? Unit.MILE : unit, violations, "extent");
 		Map<String, Object> titleMap = parseTitle(params.get("title"),
 				locationRow != null ? locationRow.str("name") : "", violations);
 		String compass = CartoSchema.validatePosition(params.get("compass"), "AUTO", false, violations, "compass");
 		String scaleBar = CartoSchema.validatePosition(params.get("scale_bar"), "IN_TITLE", true, violations,
 				"scale_bar");
 		Map<String, Object> styleMap = parseStyle(params.get("style"), violations);
+
+		double[] computedWorldOffsetFt = null;
+		double[] neighborOffsetFt = null;
+		if (params.get("world_offset") instanceof List<?> wo && wo.size() == 2 && wo.get(0) instanceof Number wx
+				&& wo.get(1) instanceof Number wy && unit != null) {
+			computedWorldOffsetFt = new double[] {unit.toFeet(wx.doubleValue()), unit.toFeet(wy.doubleValue())};
+			styleMap.put("world_offset_ft", List.of(computedWorldOffsetFt[0], computedWorldOffsetFt[1]));
+		} else if (neighborSheet != null && neighborSide != null && extentFt != null) {
+			List<Row> allCountry = tx.query(
+					"SELECT * FROM world_sheet WHERE campaign_id = ? AND scale IN ('COUNTRY','LOCAL') ORDER BY id",
+					cid);
+			for (WorldTileOverview.TilePlacement tp : WorldTileOverview.resolveTilePlacements(tx, cid, allCountry)) {
+				if (tp.sheet().id() == neighborSheet.id()) {
+					neighborOffsetFt = new double[] {tp.offsetXFt(), tp.offsetYFt()};
+					break;
+				}
+			}
+			if (neighborOffsetFt == null) {
+				neighborOffsetFt = WorldTileOverview.readExplicitOffsetFt(neighborSheet);
+			}
+			computedWorldOffsetFt = WorldTileOverview.computeAdjacentOffsetFt(tx, cid, neighborSheet, neighborSide,
+					extentFt);
+			styleMap.put("world_offset_ft", List.of(computedWorldOffsetFt[0], computedWorldOffsetFt[1]));
+			var adjMeta = new LinkedHashMap<String, Object>();
+			adjMeta.put("sheet", Ref.of(Ref.SHEET, neighborSheet.id()));
+			adjMeta.put("side", neighborSide);
+			styleMap.put("adjacent_to", adjMeta);
+		}
 
 		String status = str(params, "status");
 		if (status == null || status.isBlank()) {
@@ -941,6 +1059,18 @@ public final class WorldMapService {
 		Double originLat = optDouble(params, "origin_latitude", violations, "origin_latitude");
 		Double originLon = optDouble(params, "origin_longitude", violations, "origin_longitude");
 		Double radiusM = optDouble(params, "world_radius_m", violations, "world_radius_m");
+		if (radiusM == null && neighborSheet != null && !neighborSheet.isNull("world_radius_m")) {
+			radiusM = ((Number) neighborSheet.get("world_radius_m")).doubleValue();
+		}
+		if (originLat == null && originLon == null && neighborSheet != null && computedWorldOffsetFt != null
+				&& neighborOffsetFt != null) {
+			double[] derivedLl = WorldTileOverview.deriveLatLon(neighborSheet,
+					computedWorldOffsetFt[0] - neighborOffsetFt[0], computedWorldOffsetFt[1] - neighborOffsetFt[1]);
+			if (derivedLl != null) {
+				originLat = derivedLl[0];
+				originLon = derivedLl[1];
+			}
+		}
 		if (originLat != null && Math.abs(originLat) >= 85.0) {
 			violations.add(new Violation("origin_latitude", "OUT_OF_RANGE",
 					"origin_latitude must be strictly between -85 and +85 degrees."));
@@ -984,7 +1114,16 @@ public final class WorldMapService {
 		long sheetId = tx.insert("world_sheet", cols);
 		Row created = tx.get("world_sheet", sheetId);
 		tx.touched(Ref.of(Ref.SHEET, sheetId), 1L);
-		return sheetAck(created, campaign, true);
+		var ack = new LinkedHashMap<>(sheetAck(created, campaign, true));
+		if (neighborSheet != null && neighborSide != null && computedWorldOffsetFt != null
+				&& neighborOffsetFt != null) {
+			List<Map<String, Object>> handoffs = WorldTileOverview.computeEdgeHandoffs(tx, neighborSheet, neighborSide,
+					neighborOffsetFt, computedWorldOffsetFt, unit);
+			if (!handoffs.isEmpty()) {
+				ack.put("edge_handoffs", handoffs);
+			}
+		}
+		return enforceMutationBudget(ack);
 	}
 
 	private Map<String, Object> updateSheetInTx(
@@ -1193,7 +1332,7 @@ public final class WorldMapService {
 		List<ValidatedElement> validated = new ArrayList<>(elements.size());
 		for (int i = 0; i < elements.size(); i++) {
 			ValidatedElement ve = validateElement(tx, cid, sheet, unit, extentFt, existingByKey, batchKindByKey,
-					elements.get(i), i, violations);
+					elements, elements.get(i), i, violations);
 			if (ve != null) {
 				validated.add(ve);
 			}
@@ -1790,6 +1929,16 @@ public final class WorldMapService {
 				}
 			}
 
+			// 5b. Parent regional sheet context (if this settlement/site was placed as an element on a COUNTRY/LOCAL sheet)
+			Map<String, Object> parentWorldContext = !"REGION".equals(root.str("kind"))
+					? WorldTileOverview.extractParentWorldContext(tx, cid, rootId) : null;
+			if (parentWorldContext != null) {
+				placedOnSheets.add(rootId);
+				if (parentWorldContext.get("population") != null) {
+					hasPopulation.add(rootId);
+				}
+			}
+
 			// 6. Gaps (unplaced locations, settlements lacking population, unmapped fact targets)
 			var gaps = new ArrayList<String>();
 			for (Row l : descendants) {
@@ -1822,6 +1971,9 @@ public final class WorldMapService {
 					"Positions spoken in play are in the chronicle; search it with chronicle:FIND for 'north of', 'south of', 'gate', 'river', 'road'.");
 
 			if ("ALL".equals(secNorm)) {
+				if (parentWorldContext != null) {
+					out.put("parent_world_context", parentWorldContext);
+				}
 				packFactsSection(out, "children", children, 2000);
 				packFactsSection(out, "connections", connections, 2000);
 				packFactsSection(out, "fixed_sizes", fixedSizes, 1400);
@@ -1879,7 +2031,8 @@ public final class WorldMapService {
 			}
 			int cursor = parseCursor(str(safe, "cursor"));
 
-			List<CartoChecker.Finding> all = CartoChecker.check(tx, sheet);
+			List<CartoChecker.Finding> all = new ArrayList<>(CartoChecker.check(tx, sheet));
+			all.addAll(WorldTileOverview.checkTileSeams(tx, sheet, CartoChecker.resolve(tx, sheet)));
 			List<Map<String, Object>> matching = new ArrayList<>();
 			int warnCount = 0;
 			int noteCount = 0;
@@ -1917,29 +2070,63 @@ public final class WorldMapService {
 		long cid = Ref.id(campaignRef, Ref.CAMPAIGN);
 		Map<String, Object> safe = params == null ? Collections.emptyMap() : params;
 		return db.read(tx -> {
-			Harness.campaign(tx, campaignRef);
+			Row campaign = Harness.campaign(tx, campaignRef);
 			String sheetRef = str(safe, "sheet");
-			if (sheetRef == null || sheetRef.isBlank()) {
-				throw RpgException
-						.validation(List.of(new Violation("sheet", "REQUIRED", "sheet is required (sheet:N).")));
-			}
-			Row sheet = requireSheet(tx, cid, sheetRef);
-			Unit unit = Unit.valueOf(sheet.str("unit"));
-			ExtentFt windowFt = null;
-			if (safe.get("window") != null) {
-				var v = new ArrayList<Violation>();
-				windowFt = parseExtent(safe.get("window"), unit, v, "window");
-				if (!v.isEmpty()) {
-					throw RpgException.validation(v);
-				}
+			boolean isOverview = Boolean.TRUE.equals(optBool(safe, "overview")) || (sheetRef != null
+					&& ("world".equalsIgnoreCase(sheetRef.trim()) || "overview".equalsIgnoreCase(sheetRef.trim())));
+			if (!isOverview && (sheetRef == null || sheetRef.isBlank())) {
+				throw RpgException.validation(List.of(
+						new Violation("sheet", "REQUIRED", "sheet is required (sheet:N or 'world' for overview).")));
 			}
 			String alongKey = str(safe, "along");
 			String audience = CartoStyle.normalizeAudience(str(safe, "audience"));
 			int cursor = parseCursor(str(safe, "cursor"));
 
-			CartoChecker.ResolvedSheet rs = CartoChecker.resolve(tx, sheet);
+			CartoChecker.ResolvedSheet rs;
+			List<WorldTileOverview.TilePlacement> overviewTiles = null;
+			ExtentFt windowFt = null;
+			if (isOverview) {
+				WorldTileOverview.ComposedOverview composed = WorldTileOverview.composeOverview(tx, campaign,
+						optStringList(safe, "sheets"), audience, null, true);
+				rs = composed.resolvedSheet();
+				overviewTiles = composed.tiles();
+				if (safe.get("window") != null) {
+					var v = new ArrayList<Violation>();
+					windowFt = parseExtent(safe.get("window"), rs.unit, v, "window");
+					if (!v.isEmpty()) {
+						throw RpgException.validation(v);
+					}
+				}
+			} else {
+				Row sheet = requireSheet(tx, cid, sheetRef);
+				Unit unit = Unit.valueOf(sheet.str("unit"));
+				if (safe.get("window") != null) {
+					var v = new ArrayList<Violation>();
+					windowFt = parseExtent(safe.get("window"), unit, v, "window");
+					if (!v.isEmpty()) {
+						throw RpgException.validation(v);
+					}
+				}
+				rs = CartoChecker.resolve(tx, sheet);
+			}
+
 			Map<String, Object> desc = Cartographer.describe(rs, windowFt, alongKey, audience);
-			desc.put("revision", sheet.lng("revision"));
+			if (isOverview && overviewTiles != null) {
+				desc.put("sheet", "world");
+				desc.put("tile_count", overviewTiles.size());
+				var tList = new ArrayList<Map<String, Object>>(overviewTiles.size());
+				for (WorldTileOverview.TilePlacement t : overviewTiles) {
+					var tm = new LinkedHashMap<String, Object>();
+					tm.put("sheet", t.sheetRef());
+					tm.put("title", t.title());
+					tm.put("status", t.status());
+					tm.put("world_extent", t.worldExtentFt().toUnitMap(rs.unit));
+					tList.add(tm);
+				}
+				desc.put("tiles", tList);
+			} else {
+				desc.put("revision", rs.sheet.lng("revision"));
+			}
 
 			String prose = String.valueOf(desc.getOrDefault("prose", ""));
 			int maxProse = CartoSchema.MAX_READ_PAGE_CHARS - 320;
@@ -1972,6 +2159,9 @@ public final class WorldMapService {
 		s.add("width_px");
 		s.add("text_mode");
 		s.add("inline_svg");
+		s.add("overview");
+		s.add("sheets");
+		s.add("show_tile_grid");
 		return Collections.unmodifiableSet(s);
 	}
 
@@ -2048,10 +2238,29 @@ public final class WorldMapService {
 			throw RpgException.validation(violations);
 		}
 
-		record Snapshot(Row campaign, CartoChecker.ResolvedSheet resolved, ExtentFt windowFt) {
+		boolean isOverview = Boolean.TRUE.equals(optBool(opts, "overview")) || (sheetRef != null
+				&& ("world".equalsIgnoreCase(sheetRef.trim()) || "overview".equalsIgnoreCase(sheetRef.trim())));
+		boolean showTileGrid = !Boolean.FALSE.equals(optBool(opts, "show_tile_grid"));
+		List<String> explicitSheets = optStringList(opts, "sheets");
+
+		record Snapshot(Row campaign, CartoChecker.ResolvedSheet resolved, ExtentFt windowFt,
+				WorldTileOverview.OverviewSpec overviewSpec) {
 		}
 		Snapshot snap = db.read(tx -> {
 			Row campaign = Harness.campaign(tx, campaignRef);
+			if (isOverview) {
+				WorldTileOverview.ComposedOverview composed = WorldTileOverview.composeOverview(tx, campaign,
+						explicitSheets, audience, asOfDay, showTileGrid);
+				ExtentFt winFt = null;
+				if (opts.get("window") != null) {
+					var v = new ArrayList<Violation>();
+					winFt = parseExtent(opts.get("window"), composed.resolvedSheet().unit, v, "options.window");
+					if (!v.isEmpty()) {
+						throw RpgException.validation(v);
+					}
+				}
+				return new Snapshot(campaign, composed.resolvedSheet(), winFt, composed.spec());
+			}
 			Row sheet = requireSheet(tx, cid, sheetRef);
 			Unit unit = Unit.valueOf(sheet.str("unit"));
 			ExtentFt winFt = null;
@@ -2062,14 +2271,16 @@ public final class WorldMapService {
 					throw RpgException.validation(v);
 				}
 			}
-			return new Snapshot(campaign, CartoChecker.resolve(tx, sheet, asOfDay), winFt);
+			return new Snapshot(campaign, CartoChecker.resolve(tx, sheet, asOfDay), winFt, null);
 		});
 
 		CartoFont font = Cartographer.sharedFont();
-		Cartographer.RenderResult rendered = Cartographer.render(snap.resolved, audience, snap.windowFt, asOfDay, font);
-		long sheetId = snap.resolved.sheet.id();
+		Cartographer.RenderResult rendered = Cartographer.render(snap.resolved, audience, snap.windowFt, asOfDay, font,
+				snap.overviewSpec);
+		long sheetId = isOverview ? 0L : snap.resolved.sheet.id();
 		long rev = snap.resolved.sheet.lng("revision");
-		boolean defaultPicture = snap.windowFt == null && asOfDay == null && textMode == TextMode.OUTLINES;
+		boolean defaultPicture = !isOverview && snap.windowFt == null && asOfDay == null
+				&& textMode == TextMode.OUTLINES;
 		String resourceUri = "rpg://campaigns/" + cid + "/sheets/" + sheetId + "/" + audience.toLowerCase(Locale.ROOT)
 				+ ".svg";
 
@@ -2108,7 +2319,12 @@ public final class WorldMapService {
 		}
 
 		var out = new LinkedHashMap<String, Object>();
-		out.put("sheet", sheetRef);
+		out.put("sheet", isOverview ? "world" : sheetRef);
+		if (isOverview && snap.overviewSpec != null) {
+			out.put("tile_count", snap.overviewSpec.tiles().size());
+			out.put("tiles",
+					snap.overviewSpec.tiles().stream().map(WorldTileOverview.TilePlacement::sheetRef).toList());
+		}
 		out.put("revision", rev);
 		out.put("audience", audience);
 		if (asOfDay != null) {
@@ -2395,7 +2611,8 @@ public final class WorldMapService {
 
 	private ValidatedElement validateElement(
 		Tx tx, long cid, Row sheet, Unit unit, ExtentFt extentFt, Map<String, Row> existingByKey,
-		Map<String, String> batchKindByKey, Map<String, Object> el, int idx, List<Violation> violations) {
+		Map<String, String> batchKindByKey, List<Map<String, Object>> batchElements, Map<String, Object> el, int idx,
+		List<Violation> violations) {
 		String prefix = "elements[" + idx + "]";
 		String key = str(el, "key");
 		if (!CartoSchema.isValidKey(key)) {
@@ -2634,6 +2851,26 @@ public final class WorldMapService {
 		if (autoExpandedPlan != null && !el.containsKey("plan")) {
 			properties.put("plan", autoExpandedPlan);
 		}
+		if (geometryFt != null && geometryFt.get("at") instanceof List<?> atPt && atPt.size() == 2
+				&& atPt.get(0) instanceof Number ax && atPt.get(1) instanceof Number ay) {
+			if (ks.requiredFields().contains("crosses") && !el.containsKey("crosses")
+					&& !properties.containsKey("crosses")) {
+				List<String> targetKinds = "PASS".equals(ks.name()) ? List.of("MOUNTAINS", "RIDGE", "HILLS", "CLIFF")
+						: List.of("RIVER", "STREAM", "LAKE", "COAST");
+				String inferred = inferPointTargetKey(ax.doubleValue(), ay.doubleValue(), targetKinds, unit, extentFt,
+						existingByKey, batchElements);
+				if (inferred != null) {
+					properties.put("crosses", inferred);
+				}
+			} else if (ks.requiredFields().contains("wall") && !el.containsKey("wall")
+					&& !properties.containsKey("wall")) {
+				String inferred = inferPointTargetKey(ax.doubleValue(), ay.doubleValue(), List.of("WALL"), unit,
+						extentFt, existingByKey, batchElements);
+				if (inferred != null) {
+					properties.put("wall", inferred);
+				}
+			}
+		}
 		validateKindProperties(el, ks, unit, extentFt, properties, prefix, violations);
 
 		// Facts, label, character, accept, lineage
@@ -2824,10 +3061,148 @@ public final class WorldMapService {
 			return;
 		}
 		KindSpec ks = CartoSchema.kind(resolvedKind);
-		if (ks == null || (!ks.isPlaceOrCrossing() && !"GATE".equals(ks.name()))) {
+		boolean allowedNode = ks != null && (ks.isPlaceOrCrossing() || List
+				.of("GATE", "BUILDING", "SQUARE", "PIER", "DOCK", "FOUNTAIN", "MONUMENT", "SHIP").contains(ks.name()));
+		if (!allowedNode) {
 			violations.add(new Violation(path, "NOT_A_PLACE",
 					"Key '" + placeKey + "' has kind " + resolvedKind + " and cannot be used as a point node."));
 		}
+	}
+
+	private static String inferPointTargetKey(
+		double xFt, double yFt, List<String> targetKinds, Unit unit, ExtentFt extentFt, Map<String, Row> existingByKey,
+		List<Map<String, Object>> batchElements) {
+		double maxDistFt = Math.max(400.0, Math.max(extentFt.width(), extentFt.height()) * 0.08);
+		String bestKey = null;
+		double bestDist = maxDistFt;
+
+		for (var entry : existingByKey.entrySet()) {
+			Row r = entry.getValue();
+			if (!targetKinds.contains(r.str("kind"))) {
+				continue;
+			}
+			double d = distanceToStoredGeomFt(xFt, yFt, r.map("geometry_ft_json"), existingByKey);
+			if (d <= bestDist) {
+				bestDist = d;
+				bestKey = entry.getKey();
+			}
+		}
+		if (batchElements != null) {
+			for (Map<String, Object> cand : batchElements) {
+				String cKey = str(cand, "key");
+				String rawKind = str(cand, "kind");
+				if (cKey == null || rawKind == null) {
+					continue;
+				}
+				String normKind = rawKind.trim().toUpperCase(Locale.ROOT);
+				if (!targetKinds.contains(normKind)) {
+					continue;
+				}
+				double d = distanceToRawElementFt(xFt, yFt, cand, unit);
+				if (d <= bestDist) {
+					bestDist = d;
+					bestKey = cKey;
+				}
+			}
+		}
+		return bestKey;
+	}
+
+	private static double distanceToStoredGeomFt(
+		double xFt, double yFt, Map<String, Object> geomFt, Map<String, Row> existingByKey) {
+		if (geomFt == null) {
+			return Double.POSITIVE_INFINITY;
+		}
+		if (geomFt.get("path") instanceof List<?> pathList) {
+			double[][] pts = readFeetPts(pathList);
+			return pts.length >= 2 ? CartoGeometry.distanceToPolyline(xFt, yFt, pts, false) : Double.POSITIVE_INFINITY;
+		}
+		if (geomFt.get("outline") instanceof List<?> outList) {
+			double[][] pts = readFeetPts(outList);
+			if (pts.length >= 3) {
+				return CartoGeometry.pointInPolygon(xFt, yFt, pts) ? 0.0
+						: CartoGeometry.distanceToPolyline(xFt, yFt, pts, true);
+			}
+		}
+		if (geomFt.get("blob") instanceof Map<?, ?> blob) {
+			return distanceToBoxFt(xFt, yFt, blob, 1.0);
+		}
+		if (geomFt.get("passes") instanceof List<?> passList) {
+			var pts = new ArrayList<double[]>();
+			addNodePtFt(geomFt.get("source"), existingByKey, pts);
+			for (Object p : passList) {
+				addNodePtFt(p, existingByKey, pts);
+			}
+			addNodePtFt(geomFt.get("mouth"), existingByKey, pts);
+			if (pts.size() >= 2) {
+				return CartoGeometry.distanceToPolyline(xFt, yFt, pts.toArray(double[][]::new), false);
+			}
+		}
+		return Double.POSITIVE_INFINITY;
+	}
+
+	private static void addNodePtFt(Object node, Map<String, Row> existingByKey, List<double[]> out) {
+		if (node instanceof List<?> l && l.size() == 2 && l.get(0) instanceof Number nx
+				&& l.get(1) instanceof Number ny) {
+			out.add(new double[] {nx.doubleValue(), ny.doubleValue()});
+		} else if (node instanceof String k && existingByKey.containsKey(k)) {
+			Map<String, Object> g = existingByKey.get(k).map("geometry_ft_json");
+			if (g.get("at") instanceof List<?> l && l.size() == 2 && l.get(0) instanceof Number nx
+					&& l.get(1) instanceof Number ny) {
+				out.add(new double[] {nx.doubleValue(), ny.doubleValue()});
+			}
+		}
+	}
+
+	private static double distanceToRawElementFt(double xFt, double yFt, Map<String, Object> cand, Unit unit) {
+		if (cand.get("path") instanceof List<?> pathList) {
+			double[][] pts = readUnitPts(pathList, unit);
+			return pts.length >= 2 ? CartoGeometry.distanceToPolyline(xFt, yFt, pts, false) : Double.POSITIVE_INFINITY;
+		}
+		if (cand.get("outline") instanceof List<?> outList) {
+			double[][] pts = readUnitPts(outList, unit);
+			if (pts.length >= 3) {
+				return CartoGeometry.pointInPolygon(xFt, yFt, pts) ? 0.0
+						: CartoGeometry.distanceToPolyline(xFt, yFt, pts, true);
+			}
+		}
+		if (cand.get("blob") instanceof Map<?, ?> blob) {
+			return distanceToBoxFt(xFt, yFt, blob, unit.toFeet(1.0));
+		}
+		return Double.POSITIVE_INFINITY;
+	}
+
+	private static double[][] readFeetPts(List<?> raw) {
+		var out = new ArrayList<double[]>(raw.size());
+		for (Object item : raw) {
+			if (item instanceof List<?> pt && pt.size() == 2 && pt.get(0) instanceof Number nx
+					&& pt.get(1) instanceof Number ny) {
+				out.add(new double[] {nx.doubleValue(), ny.doubleValue()});
+			}
+		}
+		return out.toArray(double[][]::new);
+	}
+
+	private static double[][] readUnitPts(List<?> raw, Unit unit) {
+		var out = new ArrayList<double[]>(raw.size());
+		for (Object item : raw) {
+			if (item instanceof List<?> pt && pt.size() == 2 && pt.get(0) instanceof Number nx
+					&& pt.get(1) instanceof Number ny) {
+				out.add(new double[] {unit.toFeet(nx.doubleValue()), unit.toFeet(ny.doubleValue())});
+			}
+		}
+		return out.toArray(double[][]::new);
+	}
+
+	private static double distanceToBoxFt(double xFt, double yFt, Map<?, ?> box, double scaleToFt) {
+		if (box.get("center") instanceof List<?> c && c.size() == 2 && c.get(0) instanceof Number cx
+				&& c.get(1) instanceof Number cy && box.get("size") instanceof List<?> s && s.size() == 2
+				&& s.get(0) instanceof Number sw && s.get(1) instanceof Number sh) {
+			double dx = StrictMath.abs(xFt - cx.doubleValue() * scaleToFt) - 0.5 * sw.doubleValue() * scaleToFt;
+			double dy = StrictMath.abs(yFt - cy.doubleValue() * scaleToFt) - 0.5 * sh.doubleValue() * scaleToFt;
+			return StrictMath.hypot(Math.max(0.0, dx), Math.max(0.0, dy));
+		}
+		return Double.POSITIVE_INFINITY;
 	}
 
 	private void validateKindProperties(
@@ -3500,11 +3875,37 @@ public final class WorldMapService {
 	private Map<String, Object> listSheets(Tx tx, long cid) {
 		List<Row> rows = tx.query("SELECT * FROM world_sheet WHERE campaign_id = ? ORDER BY id", cid);
 		var list = new ArrayList<Map<String, Object>>(rows.size());
+		List<Row> countryRows = new ArrayList<>();
 		for (Row r : rows) {
 			list.add(sheetSummary(r));
+			if ("COUNTRY".equals(r.str("scale"))) {
+				countryRows.add(r);
+			}
 		}
 		var out = new LinkedHashMap<String, Object>();
 		out.put("sheets", list);
+		if (!countryRows.isEmpty()) {
+			List<WorldTileOverview.TilePlacement> tiles = WorldTileOverview.resolveTilePlacements(tx, cid, countryRows);
+			Unit u = Unit.valueOf(countryRows.get(0).str("unit"));
+			var tileMaps = new ArrayList<Map<String, Object>>(tiles.size());
+			for (WorldTileOverview.TilePlacement tp : tiles) {
+				var tm = new LinkedHashMap<String, Object>();
+				tm.put("sheet", tp.sheetRef());
+				tm.put("title", tp.title());
+				tm.put("status", tp.status());
+				tm.put("world_extent", tp.worldExtentFt().toUnitMap(u));
+				Map<String, Object> st = tp.sheet().map("style_json");
+				if (st.get("adjacent_to") != null) {
+					tm.put("adjacent_to", st.get("adjacent_to"));
+				}
+				tileMaps.add(tm);
+			}
+			out.put("world_tiles", tileMaps);
+			if (tiles.size() >= 2) {
+				out.put("overview_render_hint",
+						"Call render_map with map: 'world' (or world_map:DESCRIBE with sheet: 'world') for a stitched overview across all regional world tiles.");
+			}
+		}
 		return out;
 	}
 
@@ -3519,6 +3920,10 @@ public final class WorldMapService {
 		m.put("origin", !sheet.isNull("origin_location_id") ? Ref.of(Ref.LOCATION, sheet.lng("origin_location_id"))
 				: sheet.str("origin_name"));
 		m.put("extent", extentFt.toUnitMap(unit));
+		Map<String, Object> style = sheet.map("style_json");
+		if (style.get("adjacent_to") != null) {
+			m.put("adjacent_to", style.get("adjacent_to"));
+		}
 		m.put("title", sheet.map("title_json"));
 		m.put("compass", sheet.str("compass"));
 		m.put("scale_bar", sheet.str("scale_bar"));

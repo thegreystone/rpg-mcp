@@ -99,9 +99,12 @@ after every seed edit; the SRD is the reference, not recollection.
 
 ### Cartography font outlines & golden hashes
 
-Vector sheets (`se.hirt.mcp.rpg.maps.carto`) render with zero `java.awt`/`javax.imageio` dependencies using a bundled
-SIL OFL 1.1 quadratic outline table at `src/main/resources/carto/serif-outlines.json` (plus `OFL.txt` and root `NOTICE`,
-all packaged into the native image and `.mcpb` bundles).
+Both overland/settlement `world_map` sheets (`WorldCartographer`) and tactical `SCENE`/`DUNGEON` maps
+(`TacticalCartographer` + `TacticalProps`, supported during authoring by `MapLayoutHelpers`, `MapBuildingGrammars` and
+`MapArchitectureLinter`) share the declarative vector pipeline under `se.hirt.mcp.rpg.maps.carto`,
+rendering with zero `java.awt`/`javax.imageio` dependencies using a bundled SIL OFL 1.1 quadratic outline table at
+`src/main/resources/carto/serif-outlines.json` (plus `OFL.txt` and root `NOTICE`, all packaged into the native image
+and `.mcpb` bundles).
 
 - **Regenerating font outlines:** `tools/` includes `FontOutlineExtractor`, which verifies pinned static Regular +
   Italic TTF SHA-256 hashes and extracts quadratic Bezier contours + GPOS kerning classes:

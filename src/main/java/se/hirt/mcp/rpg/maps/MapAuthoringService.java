@@ -64,6 +64,7 @@ public final class MapAuthoringService {
 		p.putIfAbsent("schema_version", SCHEMA_VERSION);
 		if (Boolean.TRUE.equals(p.remove("generate_layout")))
 			generateLayout(p);
+		MapLayoutHelpers.expandProposal(p);
 		quantizeLocal(p);
 		bounded(p);
 		Map<String, Object> args = map("campaign", campaignRef, "kind", selected, "proposal", p);
@@ -108,10 +109,12 @@ public final class MapAuthoringService {
 								"This preparation is published. Use gameplay actions for living changes or an explicit audited correction.");
 					}
 					Map<String, Object> p = merge(prep.map("payload_json"), incoming);
+					MapLayoutHelpers.prepareRevision(p, incoming);
 					markAuthoredChallenges(p, incoming);
 					normalizeChallenges(tx, campaignId, p, prep.map("reference_map_json"), prep.id());
 					if (Boolean.TRUE.equals(p.remove("generate_layout")))
 						generateLayout(p);
+					MapLayoutHelpers.expandProposal(p);
 					quantizeLocal(p);
 					boolean rebase = Boolean.TRUE.equals(p.remove("rebase_sources"));
 					if (!Objects.equals(prep.str("kind"), p.get("kind")))
@@ -468,6 +471,7 @@ public final class MapAuthoringService {
 				&& !geometry(p).containsKey("illumination"))
 			optional.add("Unlit dungeon space defaults to DARK; author illumination and light sources where present.");
 		boolean tacticalScene = Set.of("SCENE", "DUNGEON").contains(prep.str("kind")) && "SCENE".equals(stage(p));
+		List<MapArchitectureLinter.LintNote> archNotes = tacticalScene ? MapArchitectureLinter.lint(p) : List.of();
 		if (tacticalScene) {
 			List<Map<String, Object>> rooms = maps(p.get("rooms"));
 			List<Map<String, Object>> objects = maps(p.get("objects"));
@@ -475,15 +479,17 @@ public final class MapAuthoringService {
 			List<Map<String, Object>> lights = maps(p.get("lights"));
 			if (objects.isEmpty() && decor.isEmpty())
 				optional.add(
-						"Visual dressing pass recommended: no furnishings, props or decor are placed yet. Add recognizable props (e.g. table_rect, table_round with seats, chair, bar_counter, hearth, chest, pillar_round, brazier, rug, tree, boulder) via map_preparation:REVISE and optionally preview with render_map before publishing.");
+						"Visual dressing pass recommended: no furnishings, props or decor are placed yet. Add recognizable props (or set room furnish kits such as INN_TAPROOM, INN_BEDROOM, STABLE, SHOPFRONT) via map_preparation:REVISE and optionally preview with render_map before publishing.");
 			if (!rooms.isEmpty() && rooms.stream()
 					.allMatch(room -> "STONE".equalsIgnoreCase(text(room.getOrDefault("material", "STONE")))))
 				optional.add(
-						"All rooms currently use default STONE floors; consider varied room materials (WOOD, DARK_WOOD, ROUGH_STONE, DAMP_STONE, COBBLESTONE, DECORATIVE_TILE, CARPET, EARTH, GRASS) to fit the mood.");
+						"All rooms currently use default STONE floors; consider varied room materials (WOOD, OAK, MAHOGANY, SPRUCE, DARK_WOOD, ROUGH_STONE, DAMP_STONE, COBBLESTONE, DECORATIVE_TILE, CARPET, EARTH, GRASS) to fit the mood.");
 			if (lights.isEmpty() && objects.stream().noneMatch(MapPropCatalog::isLightEmitting)
 					&& decor.stream().noneMatch(MapPropCatalog::isLightEmitting))
 				optional.add(
-						"No mood light sources or lit fixtures are authored; adding lights or light-emitting props (hearth, brazier, torch_sconce, campfire, lantern) adds warmth and depth.");
+						"No mood light sources or lit fixtures are authored; adding lights or light-emitting props (hearth, chandelier, brazier, torch_sconce, campfire, lantern) adds warmth and depth.");
+			for (MapArchitectureLinter.LintNote note : archNotes)
+				optional.add("[" + note.code() + "] " + note.message());
 		}
 		Map<String, Object> result = map("preparation", "preparation:" + prep.id(), "kind", prep.str("kind"), "stage",
 				prep.str("stage"), "status", prep.str("status"), "name", prep.str("name"), "revision",
@@ -493,6 +499,8 @@ public final class MapAuthoringService {
 				issues.stream().map(Violation::message).toList(), "optional_gaps", optional, "next_operation",
 				issues.isEmpty() ? "map_preparation:PUBLISH" : "map_preparation:REVISE", "audience", "GM", "meta",
 				Harness.meta(campaign, null));
+		if (!archNotes.isEmpty())
+			result.put("architectural_notes", archNotes.stream().map(MapArchitectureLinter.LintNote::toMap).toList());
 		if (Set.of("DRAFT", "ACCEPTED").contains(prep.str("status"))) {
 			result.put("authoring_guidance",
 					"Ready means structurally valid, not reviewed or automatically published. Review room challenges, boss/opposition, finite patrols, keys or alternatives, and treasure before explicit publication. Before publishing a tactical SCENE/DUNGEON, take a final graphics and mood pass: assign fitting room materials, place catalog props (objects/decor) and mood lights, and optionally call render_map on this preparation:N with audience GM to inspect the result. Missing challenge difficulties use editable DC 15 guidance; authored values win. Accepted blueprint commitments are pinned. Checks and trap consequences remain DM-adjudicated; these declarations do not trigger or disarm traps.");
@@ -1670,9 +1678,14 @@ public final class MapAuthoringService {
 			opening.put("secret", Boolean.TRUE.equals(edge.get("secret")));
 			if (edge.containsKey("challenges"))
 				opening.put("challenges", copy(object(edge.get("challenges"))));
-			if (opening.containsKey("from_level"))
+			for (String opt : List.of("variant", "swing", "rotation_deg", "width_ft", "height_ft", "finish",
+					"from_visual_ft", "to_visual_ft"))
+				if (edge.containsKey(opt))
+					opening.put(opt, edge.get(opt));
+			if (opening.containsKey("from_level")) {
+				opening.putIfAbsent("grid_origin", true);
 				portals.add(opening);
-			else
+			} else
 				doors.add(opening);
 		}
 		result.put("doors", doors);
@@ -1822,6 +1835,12 @@ public final class MapAuthoringService {
 					actors.add(marker);
 				}
 				view.put("actors", actors);
+				if (level >= 1 && !"DUNGEON".equalsIgnoreCase(prep.str("kind"))) {
+					Map<String, Object> lower = SceneService.lowerContext(view, level);
+					if (lower != null) {
+						view.put("lower_context", lower);
+					}
+				}
 				try {
 					view.put("walls",
 							SceneService.geometry(view, level).walls().stream()

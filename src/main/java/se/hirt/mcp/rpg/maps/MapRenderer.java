@@ -4,6 +4,7 @@
  */
 package se.hirt.mcp.rpg.maps;
 
+import se.hirt.mcp.rpg.maps.carto.TacticalCartographer;
 import se.hirt.mcp.rpg.protocol.RpgException;
 
 import java.util.ArrayList;
@@ -15,19 +16,24 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Deterministic, bounded PNG views of an already audience-filtered scene. This renderer cannot
- * mutate geometry, calculate game visibility or read arbitrary artwork paths. The caller supplies
- * the saved knowledge projection and any registered textures.
+ * Deterministic, bounded PNG/SVG views of an already audience-filtered scene. This renderer cannot
+ * mutate geometry, calculate game visibility or read arbitrary artwork paths. Tactical
+ * {@code SCENE} and {@code DUNGEON} maps render through {@link TacticalCartographer}; legacy
+ * {@code REGION} and {@code SETTLEMENT} scenes retain their compact raster projection.
  */
 public final class MapRenderer {
 
 	public static final int MAX_OUTPUT_DIMENSION = 2048;
-	public static final String VERSION = "raster-7";
+	public static final String VERSION = TacticalCartographer.RENDERER_VERSION;
+	private static final String LEGACY_REGIONAL_VERSION = "raster-7";
 	private static final int MAX_FEATURES = 65_536;
 	private static final int MAX_VERTICES = 8192;
 	private static final Map<Character, String> GLYPHS = glyphs();
 
-	public record Rendered(byte[] png, int width, int height, Map<String, Object> transform, String text) {
+	public record Rendered(byte[] png, int width, int height, Map<String, Object> transform, String text, String svg) {
+		public Rendered(byte[] png, int width, int height, Map<String, Object> transform, String text) {
+			this(png, width, height, transform, text, null);
+		}
 	}
 
 	public Rendered render(Map<String, Object> scene, Map<String, Object> options) {
@@ -62,16 +68,27 @@ public final class MapRenderer {
 		List<Map<String, Object>> rooms = entries(scene.get("rooms"));
 		boolean regional = Set.of("REGION", "SETTLEMENT")
 				.contains(String.valueOf(scene.get("kind")).toUpperCase(Locale.ROOT));
-		var canvas = new Canvas(bounds, maximum, style, regional, textures == null ? Map.of() : textures);
-		canvas.legendAtTop = regional;
-		canvas.avoidLabelOverlaps = true;
-		boolean showGrid = Boolean.TRUE.equals(opts.get("show_grid"))
-				|| !regional && !Boolean.FALSE.equals(opts.get("show_grid"));
-		showGrid = showGrid && grid * canvas.scale >= 3;
 		Fog fog = new Fog(object(scene.get("visibility")), bounds);
+		var visibleActors = visibleActors(scene, opts);
+		if (!regional) {
+			String fmt = String.valueOf(opts.getOrDefault("format", "PNG")).toUpperCase(Locale.ROOT);
+			boolean includeSvg = "SVG".equals(fmt) || "BOTH".equals(fmt);
+			TacticalCartographer.Rendered vector = TacticalCartographer.render(scene, opts,
+					textures == null ? Map.of() : textures, includeSvg);
+			boolean showGrid = Boolean.TRUE.equals(vector.transform().get("grid_visible"));
+			String text = summary(scene, visibleActors, bounds, grid, level, fog, false, showGrid,
+					!Boolean.FALSE.equals(opts.get("technical_text")));
+			return new Rendered(vector.png(), vector.width(), vector.height(), Map.copyOf(vector.transform()), text,
+					vector.svg());
+		}
+
+		// Legacy REGION / SETTLEMENT raster fallback (modern overland maps use world_map sheets).
+		var canvas = new Canvas(bounds, maximum, style, true, textures == null ? Map.of() : textures);
+		canvas.legendAtTop = true;
+		canvas.avoidLabelOverlaps = true;
+		boolean showGrid = Boolean.TRUE.equals(opts.get("show_grid")) && grid * canvas.scale >= 3;
 		List<String> legend = legend(scene, level, fog);
 		canvas.reserveLegend(legend);
-		var visibleActors = visibleActors(scene, opts);
 		for (Map<String, Object> actor : visibleActors)
 			canvas.reserveActor(actor);
 		for (Map<String, Object> feature : entries(scene.get("features"))) {
@@ -80,7 +97,7 @@ public final class MapRenderer {
 					&& fog.known(point[0], point[1]))
 				canvas.reservePoint(point);
 		}
-		String background = String.valueOf(scene.getOrDefault("background_material", regional ? "GRASS" : "VOID"));
+		String background = String.valueOf(scene.getOrDefault("background_material", "GRASS"));
 		canvas.background(background);
 		for (Map<String, Object> room : rooms) {
 			if (onLevel(room, level)) {
@@ -100,12 +117,9 @@ public final class MapRenderer {
 				canvas.area(feature, String.valueOf(feature.getOrDefault("material", kind)));
 			}
 		}
-		if (regional)
-			for (Map<String, Object> feature : entries(scene.get("features")))
-				if (onLevel(feature, level))
-					canvas.terrainSymbols(feature);
-		// Paint every road casing/shoulder before any road core. Observed paths are clipped into cells;
-		// interleaved casing/core strokes would draw false end caps across each neighboring piece.
+		for (Map<String, Object> feature : entries(scene.get("features")))
+			if (onLevel(feature, level))
+				canvas.terrainSymbols(feature);
 		for (String layer : List.of("features", "roads"))
 			for (Map<String, Object> path : entries(scene.get(layer))) {
 				String kind = String.valueOf(path.getOrDefault("kind", "ROAD")).toUpperCase(Locale.ROOT);
@@ -129,55 +143,21 @@ public final class MapRenderer {
 				canvas.path(path, 0xff326f94, false);
 			}
 		}
-		if (showGrid && grid * canvas.scale >= 3) {
+		if (showGrid) {
 			canvas.grid(grid);
 		}
 		List<Map<String, Object>> levelWalls = entries(scene.get("walls")).stream()
 				.filter(w -> onLevel(w, level) && !"DESTROYED".equalsIgnoreCase(String.valueOf(w.get("state"))))
 				.toList();
-		if (!regional && !canvas.contrast) {
-			for (Map<String, Object> wall : levelWalls) {
-				double[] a = numbers(wall.get("from_ft"), 2), b = numbers(wall.get("to_ft"), 2);
-				if (a != null && b != null) {
-					MapPropRenderer.drawWallShadow(canvas.pixels, canvas.width, canvas.height, bounds, canvas.scale,
-							a[0], a[1], b[0], b[1], number(wall.get("width_ft"), .5));
-				}
-			}
-		}
-		// Flat floor details & rugs render under walls and elevated furnishings
-		for (Map<String, Object> decor : entries(scene.get("decor"))) {
-			if (onLevel(decor, level) && !Boolean.TRUE.equals(decor.get("hidden"))) {
-				canvas.placed(decor, true, true);
-			}
-		}
-		for (Map<String, Object> placed : entries(scene.get("objects"))) {
-			if (onLevel(placed, level) && !Boolean.TRUE.equals(placed.get("hidden"))) {
-				canvas.placed(placed, false, true);
-			}
-		}
 		for (Map<String, Object> wall : levelWalls) {
-			if (regional) {
-				canvas.segment(wall, canvas.contrast ? 0xff050505 : 0xff302f2b, number(wall.get("width_ft"), .45));
-			} else {
-				double[] a = numbers(wall.get("from_ft"), 2), b = numbers(wall.get("to_ft"), 2);
-				if (a != null && b != null) {
-					MapPropRenderer.drawWall(canvas.pixels, canvas.width, canvas.height, bounds, canvas.scale, style,
-							canvas.contrast, a[0], a[1], b[0], b[1], number(wall.get("width_ft"), .5));
-				}
-			}
+			canvas.segment(wall, canvas.contrast ? 0xff050505 : 0xff302f2b, number(wall.get("width_ft"), .45));
 		}
 		List<Map<String, Object>> levelDoors = entries(scene.get("doors")).stream()
 				.filter(d -> onLevel(d, level) && !Boolean.TRUE.equals(d.get("hidden"))).toList();
 		for (Map<String, Object> door : levelDoors) {
-			double[] a = numbers(door.get("from_ft"), 2), b = numbers(door.get("to_ft"), 2);
-			if (!regional && a != null && b != null) {
-				MapPropRenderer.drawDoor(canvas.pixels, canvas.width, canvas.height, bounds, canvas.scale, style,
-						canvas.contrast, door, a[0], a[1], b[0], b[1]);
-			} else {
-				String state = String.valueOf(door.getOrDefault("state", "CLOSED")).toUpperCase(Locale.ROOT);
-				int color = state.equals("OPEN") || state.equals("DESTROYED") ? 0xffaac28a : 0xff895b37;
-				canvas.segment(door, color, .8);
-			}
+			String state = String.valueOf(door.getOrDefault("state", "CLOSED")).toUpperCase(Locale.ROOT);
+			int color = state.equals("OPEN") || state.equals("DESTROYED") ? 0xffaac28a : 0xff895b37;
+			canvas.segment(door, color, .8);
 			double[] center = position(door);
 			if (center != null)
 				canvas.symbol(center, passageGlyph(door));
@@ -185,30 +165,8 @@ public final class MapRenderer {
 		for (Map<String, Object> portal : entries(scene.get("portals"))) {
 			double[] point = portalPosition(portal, level);
 			if (point != null && !Boolean.TRUE.equals(portal.get("hidden")) && fog.known(point[0], point[1])) {
-				if (!regional) {
-					MapPropRenderer.drawPortal(canvas.pixels, canvas.width, canvas.height, bounds, canvas.scale,
-							canvas.contrast, portal, point[0], point[1]);
-				}
 				canvas.symbol(point, portalGlyph(portal));
 			}
-		}
-		// Elevated props & furnishings render with drop shadows above floors and rugs
-		for (Map<String, Object> decor : entries(scene.get("decor"))) {
-			if (onLevel(decor, level) && !Boolean.TRUE.equals(decor.get("hidden"))) {
-				canvas.placed(decor, true, false);
-			}
-		}
-		for (Map<String, Object> placed : entries(scene.get("objects"))) {
-			if (onLevel(placed, level) && !Boolean.TRUE.equals(placed.get("hidden"))) {
-				canvas.placed(placed, false, false);
-			}
-		}
-		if (!regional && !canvas.contrast) {
-			List<Map<String, Object>> levelRooms = rooms.stream().filter(r -> onLevel(r, level)).toList();
-			List<MapPropRenderer.Light> lights = collectLights(scene, level, fog);
-			List<MapPropRenderer.WallSegment> blockers = collectLightBlockers(levelWalls, levelDoors);
-			MapPropRenderer.applyLighting(canvas.pixels, canvas.width, canvas.height, bounds, canvas.scale, scene,
-					levelRooms, lights, blockers, fog.enabled, fog::known);
 		}
 		boolean labels = !Boolean.FALSE.equals(opts.get("show_labels"));
 		for (Map<String, Object> feature : entries(scene.get("features")))
@@ -223,7 +181,7 @@ public final class MapRenderer {
 			}
 		if (labels) {
 			for (Map<String, Object> room : rooms) {
-				if (!onLevel(room, level) || regional && representedRoom(scene, room)) {
+				if (!onLevel(room, level) || representedRoom(scene, room)) {
 					continue;
 				}
 				double[] center = position(room);
@@ -239,14 +197,11 @@ public final class MapRenderer {
 				canvas.actor(actor, marker, labels);
 		}
 		canvas.fog(fog);
-		// Party positions are already included by the permitted projection. Knowing where a
-		// figurine stands does not illuminate its surroundings or reveal another creature.
 		for (int i = 0; i < visibleActors.size(); i++)
 			if (Boolean.TRUE.equals(visibleActors.get(i).get("party_member")))
 				canvas.actor(visibleActors.get(i), i + 1, labels);
 		canvas.legend(legend);
-		if (regional)
-			canvas.scaleBar();
+		canvas.scaleBar();
 		var transform = new LinkedHashMap<String, Object>();
 		transform.put("origin_ft", List.of(bounds[0], bounds[1]));
 		transform.put("bounds_ft", List.of(bounds[0], bounds[1], bounds[2], bounds[3]));
@@ -258,14 +213,14 @@ public final class MapRenderer {
 		transform.put("grid_visible", showGrid);
 		if (showGrid)
 			transform.put("grid_ft", grid);
-		transform.put("renderer_version", VERSION);
+		transform.put("renderer_version", LEGACY_REGIONAL_VERSION);
 		transform.put("style", style);
 		if (level != null) {
 			transform.put("level", level);
 		}
 		byte[] png = PngCodec.encode(new PngCodec.Raster(canvas.width, canvas.height, canvas.pixels));
 		return new Rendered(png, canvas.width, canvas.height, Map.copyOf(transform), summary(scene, visibleActors,
-				bounds, grid, level, fog, regional, showGrid, !Boolean.FALSE.equals(opts.get("technical_text"))));
+				bounds, grid, level, fog, true, showGrid, !Boolean.FALSE.equals(opts.get("technical_text"))));
 	}
 
 	/** Text-only clients never need to allocate a raster or load texture files. */
@@ -618,77 +573,6 @@ public final class MapRenderer {
 		return result;
 	}
 
-	private static List<MapPropRenderer.Light> collectLights(Map<String, Object> scene, Object level, Fog fog) {
-		var lights = new ArrayList<MapPropRenderer.Light>();
-		for (Map<String, Object> entry : entries(scene.get("lights"))) {
-			if (!onLevel(entry, level) || Boolean.TRUE.equals(entry.get("hidden"))) {
-				continue;
-			}
-			double[] pos = objectPosition(entry);
-			if (pos == null || (fog.enabled && !fog.known(pos[0], pos[1]))) {
-				continue;
-			}
-			MapPropCatalog.LightPreset preset = MapPropCatalog
-					.lightPreset(entry.get("preset") == null ? null : entry.get("preset").toString());
-			double radius = number(entry.get("radius_ft"), preset.defaultRadiusFt());
-			Integer color = MapPropCatalog.parseColor(entry.get("color"));
-			double intensity = number(entry.get("intensity"), preset.intensity());
-			if (radius > 0 && intensity > 0) {
-				lights.add(new MapPropRenderer.Light(pos[0], pos[1], Math.min(120, radius),
-						color != null ? color : preset.color(), Math.min(2.0, intensity)));
-			}
-		}
-		for (String layer : List.of("objects", "decor")) {
-			for (Map<String, Object> item : entries(scene.get(layer))) {
-				if (!onLevel(item, level) || Boolean.TRUE.equals(item.get("hidden"))
-						|| !MapPropCatalog.isLightEmitting(item)) {
-					continue;
-				}
-				double[] pos = objectPosition(item);
-				if (pos == null || (fog.enabled && !fog.known(pos[0], pos[1]))) {
-					continue;
-				}
-				MapPropCatalog.PropSpec spec = MapPropCatalog.resolve(item);
-				MapPropCatalog.LightPreset preset = item.get("light_preset") != null
-						? MapPropCatalog.lightPreset(item.get("light_preset").toString()) : null;
-				double defaultRadius = preset != null ? preset.defaultRadiusFt()
-						: spec != null ? spec.lightRadiusFt() : 14.0;
-				int defaultColor = preset != null ? preset.color()
-						: spec != null && spec.lightColor() != 0 ? spec.lightColor() : 0xffffa648;
-				double radius = number(item.get("light_radius_ft"), defaultRadius);
-				Integer color = MapPropCatalog.parseColor(item.get("light_color"));
-				double intensity = number(item.get("light_intensity"), preset != null ? preset.intensity() : 0.75);
-				if (radius > 0 && intensity > 0) {
-					lights.add(new MapPropRenderer.Light(pos[0], pos[1], Math.min(120, radius),
-							color != null ? color : defaultColor, Math.min(2.0, intensity)));
-				}
-			}
-		}
-		return lights;
-	}
-
-	private static List<MapPropRenderer.WallSegment> collectLightBlockers(
-		List<Map<String, Object>> walls, List<Map<String, Object>> doors) {
-		var blockers = new ArrayList<MapPropRenderer.WallSegment>();
-		for (Map<String, Object> wall : walls) {
-			double[] a = numbers(wall.get("from_ft"), 2), b = numbers(wall.get("to_ft"), 2);
-			if (a != null && b != null) {
-				blockers.add(new MapPropRenderer.WallSegment(a[0], a[1], b[0], b[1]));
-			}
-		}
-		for (Map<String, Object> door : doors) {
-			String state = String.valueOf(door.getOrDefault("state", "CLOSED")).toUpperCase(Locale.ROOT);
-			if (Set.of("OPEN", "DESTROYED", "BREACHED").contains(state)) {
-				continue;
-			}
-			double[] a = numbers(door.get("from_ft"), 2), b = numbers(door.get("to_ft"), 2);
-			if (a != null && b != null) {
-				blockers.add(new MapPropRenderer.WallSegment(a[0], a[1], b[0], b[1]));
-			}
-		}
-		return blockers;
-	}
-
 	private static final class Canvas {
 		final int width, height;
 		final int[] pixels;
@@ -839,9 +723,6 @@ public final class MapRenderer {
 			if (contrast) {
 				return name.equals("VOID") || name.equals("PIT") ? 0xff202020 : 0xffeeeeea;
 			}
-			if (!regional) {
-				return MapPropRenderer.tacticalMaterial(name, style, x, y);
-			}
 			if (style.equals("PARCHMENT")) {
 				base = blend(base, 0x69d9c49a);
 			}
@@ -875,45 +756,12 @@ public final class MapRenderer {
 		void path(Map<String, Object> path, int color, boolean casing) {
 			List<double[]> vertices = points(path.getOrDefault("path_ft", path.get("points_ft")));
 			double widthPixels = Math.max(3, Math.min(128, number(path.get("width_ft"), 2) * scale));
-			String kind = String.valueOf(path.getOrDefault("kind", "ROAD")).toUpperCase(Locale.ROOT);
-			if (!regional && !contrast && !ridge(kind)) {
-				boolean river = kind.contains("RIVER");
-				double halfW = widthPixels * 0.5 + (casing ? Math.max(2.0, 0.75 * scale) : 0.0);
-				for (int i = 1; i < vertices.size(); i++) {
-					double[] a = vertices.get(i - 1), b = vertices.get(i);
-					tacticalPathCapsule(px(a[0]), py(a[1]), px(b[0]), py(b[1]), halfW, casing, river);
-				}
-				return;
-			}
 			for (int i = 1; i < vertices.size(); i++) {
 				double[] a = vertices.get(i - 1), b = vertices.get(i);
 				if (casing)
 					line(px(a[0]), py(a[1]), px(b[0]), py(b[1]), 0xffe9dbc0, widthPixels + 2);
 				else
 					line(px(a[0]), py(a[1]), px(b[0]), py(b[1]), color, widthPixels);
-			}
-		}
-
-		/**
-		 * Opaque world-space road/river stroke so clipped observed segments produce identical
-		 * pixels.
-		 */
-		void tacticalPathCapsule(
-			double x1, double y1, double x2, double y2, double radius, boolean shoulder, boolean river) {
-			int minX = Math.max(0, (int) Math.floor(Math.min(x1, x2) - radius));
-			int maxX = Math.min(width - 1, (int) Math.ceil(Math.max(x1, x2) + radius));
-			int minY = Math.max(0, (int) Math.floor(Math.min(y1, y2) - radius));
-			int maxY = Math.min(height - 1, (int) Math.ceil(Math.max(y1, y2) + radius));
-			for (int y = minY; y <= maxY; y++) {
-				double worldY = wy(y);
-				for (int x = minX; x <= maxX; x++) {
-					if (MapPropRenderer.distToSegment(x, y, x1, y1, x2, y2) <= radius) {
-						double worldX = wx(x);
-						pixels[y * width + x] = river ? MapPropRenderer.tacticalMaterial("WATER", style, worldX, worldY)
-								: shoulder ? MapPropRenderer.tacticalRoadShoulder(style, worldX, worldY)
-										: MapPropRenderer.tacticalRoadCore(style, worldX, worldY);
-					}
-				}
 			}
 		}
 
@@ -1019,61 +867,6 @@ public final class MapRenderer {
 				}
 		}
 
-		void placed(Map<String, Object> item, boolean isDecor, boolean flatPass) {
-			double rotDeg = number(item.get("rotation_deg"), 0);
-			if (item.get("observed_rects_ft") instanceof List<?> parts && !parts.isEmpty()) {
-				var clipRects = new ArrayList<double[]>();
-				double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
-				double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
-				for (Object part : parts) {
-					double[] r = numbers(part, 4);
-					if (r == null || r[2] <= 0 || r[3] <= 0)
-						continue;
-					clipRects.add(r);
-					minX = Math.min(minX, r[0]);
-					minY = Math.min(minY, r[1]);
-					maxX = Math.max(maxX, r[0] + r[2]);
-					maxY = Math.max(maxY, r[1] + r[3]);
-				}
-				if (clipRects.isEmpty())
-					return;
-				double cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
-				double w = maxX - minX, h = maxY - minY;
-				MapPropRenderer.drawPlaced(pixels, width, height, bounds, scale, style, contrast, textures, item, cx,
-						cy, w, h, rotDeg, clipRects, flatPass);
-				if (!flatPass && "LOCKED".equalsIgnoreCase(String.valueOf(item.get("state")))) {
-					symbol(new double[] {cx, cy}, "L");
-				}
-				return;
-			}
-			MapPropCatalog.PropSpec spec = MapPropCatalog.resolve(item);
-			double[] rect = numbers(item.get("rect_ft"), 4);
-			double defaultW = (isDecor || rect == null && item.get("position_ft") != null) && spec != null
-					? spec.defaultWidthFt() : 5.0;
-			double defaultH = (isDecor || rect == null && item.get("position_ft") != null) && spec != null
-					? spec.defaultHeightFt() : 5.0;
-			double w = rect != null ? rect[2] : number(item.get("width_ft"), defaultW);
-			double h = rect != null ? rect[3] : number(item.get("height_ft"), defaultH);
-			double[] pos = numbers(item.get("position_ft"), 2);
-			if (pos == null && rect != null) {
-				pos = new double[] {rect[0] + rect[2] / 2, rect[1] + rect[3] / 2};
-			}
-			if (pos == null && item.containsKey("x_ft") && item.containsKey("y_ft")) {
-				pos = new double[] {number(item.get("x_ft"), 0) + w / 2, number(item.get("y_ft"), 0) + h / 2};
-			}
-			if (pos == null) {
-				pos = position(item);
-			}
-			if (pos == null) {
-				return;
-			}
-			MapPropRenderer.drawPlaced(pixels, width, height, bounds, scale, style, contrast, textures, item, pos[0],
-					pos[1], w, h, rotDeg, null, flatPass);
-			if (!flatPass && "LOCKED".equalsIgnoreCase(String.valueOf(item.get("state")))) {
-				symbol(pos, "L");
-			}
-		}
-
 		void reserveActor(Map<String, Object> actor) {
 			double[] pos = position(actor);
 			int cx = (int) Math.round(px(pos[0])), cy = (int) Math.round(py(pos[1]));
@@ -1131,11 +924,6 @@ public final class MapRenderer {
 					: party ? 0xff2876a8 : Set.of("HOSTILE", "ENEMY").contains(side) ? 0xffb6473a : 0xff7e8790;
 			int rimColor = dying ? 0xffe8962e : 0xfff9f7ed;
 			int outerEdge = 0xff202429;
-			if (!contrast) {
-				double shadowOff = Math.max(1.5, Math.min(5.0, rx * 0.14));
-				MapPropRenderer.fillCircleAA(pixels, width, height, cx + shadowOff, cy + shadowOff,
-						Math.max(rx, ry) * 1.02, 0x520c0e12);
-			}
 			int minX = Math.max(0, (int) Math.floor(cx - rx - 2)),
 					maxX = Math.min(width - 1, (int) Math.ceil(cx + rx + 2));
 			int minY = Math.max(0, (int) Math.floor(cy - ry - 2)),
@@ -1149,14 +937,14 @@ public final class MapRenderer {
 					if (r > 1.0 + pxStep) {
 						continue;
 					}
-					double cov = MapPropRenderer.clamp01((1.0 - r) / pxStep + 0.5);
+					double cov = Math.max(0.0, Math.min(1.0, (1.0 - r) / pxStep + 0.5));
 					int paint;
 					if (r > 0.90) {
 						paint = outerEdge;
 					} else if (r > 0.76) {
 						paint = rimColor;
 					} else if (r > 0.68 && !contrast) {
-						paint = MapPropRenderer.shade(color, (nx + ny) < 0 ? 18 : -22);
+						paint = shade(color, (nx + ny) < 0 ? 18 : -22);
 					} else {
 						paint = color;
 					}

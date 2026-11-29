@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import se.hirt.mcp.rpg.maps.MapPropCatalog;
 import se.hirt.mcp.rpg.maps.MapRenderer;
 import se.hirt.mcp.rpg.maps.SceneService;
+import se.hirt.mcp.rpg.maps.carto.TacticalCartographer;
 import se.hirt.mcp.rpg.protocol.RpgException;
 
 import java.nio.file.Files;
@@ -28,14 +29,33 @@ class TacticalVisualsTest {
 		assertEquals("chair", MapPropCatalog.prop("wooden chair").id());
 		assertEquals("bar_counter", MapPropCatalog.resolve(Map.of("key", "taproom-bar")).id());
 		assertEquals("hearth", MapPropCatalog.resolve(Map.of("name", "Stone Fireplace")).id());
+		assertEquals("chandelier", MapPropCatalog.resolve(Map.of("name", "Iron Chandelier")).id());
+		assertEquals("washstand", MapPropCatalog.resolve(Map.of("name", "Marble Washstand")).id());
+		assertEquals("stable_stall", MapPropCatalog.resolve(Map.of("name", "Horse Stall")).id());
+		assertEquals("trapdoor", MapPropCatalog.resolve(Map.of("name", "Cellar Hatch")).id());
+		assertEquals("MAHOGANY", MapPropCatalog.resolveFinish(Map.of("name", "Mahogany Dining Table")));
+		assertEquals("SPRUCE", MapPropCatalog.resolveFinish(Map.of("name", "Spruce Bench")));
+		assertEquals("MARBLE", MapPropCatalog.resolveFinish(Map.of("finish", "marble")));
+		assertEquals("FUR", MapPropCatalog.resolveVariant(Map.of("name", "Bearskin Rug")));
+		assertEquals("CANOPY", MapPropCatalog.resolveVariant(Map.of("name", "Four-Poster Canopy Bed")));
+		assertEquals("COOKING", MapPropCatalog.resolveVariant(Map.of("name", "Kitchen Cooking Hearth")));
+		assertEquals("COVERED", MapPropCatalog.resolveVariant(Map.of("name", "Covered Merchant Wagon")));
+		assertEquals("PALM", MapPropCatalog.resolveVariant(Map.of("name", "Oasis Palm Tree")));
+		assertEquals("APOTHECARY", MapPropCatalog.resolveVariant(Map.of("name", "Apothecary Cabinet")));
 		assertTrue(MapPropCatalog.isLightEmitting(Map.of("prop", "hearth")));
+		assertTrue(MapPropCatalog.isLightEmitting(Map.of("prop", "chandelier")));
 		assertFalse(MapPropCatalog.isLightEmitting(Map.of("prop", "hearth", "state", "EXTINGUISHED")));
 
 		Map<String, Object> catalog = MapPropCatalog.catalog();
 		assertTrue(((List<?>) catalog.get("materials")).contains("WOOD"));
+		assertTrue(((List<?>) catalog.get("materials")).contains("MAHOGANY"));
+		assertTrue(((List<?>) catalog.get("materials")).contains("MARBLE"));
 		assertTrue(((List<?>) catalog.get("materials")).contains("COBBLESTONE"));
+		assertTrue(((List<?>) catalog.get("materials")).contains("DESERT"));
 		assertNotNull(catalog.get("props"));
 		assertNotNull(catalog.get("light_presets"));
+		assertNotNull(catalog.get("material_groups"));
+		assertTrue(((Map<?, ?>) catalog.get("archetypes")).containsKey("inn"));
 	}
 
 	@Test
@@ -99,8 +119,10 @@ class TacticalVisualsTest {
 				Map.of("name", "Mira", "label", "2", "side", "PARTY", "party_member", true, "position_ft",
 						List.of(17.5, 2.5)),
 				Map.of("name", "Brawler", "label", "3", "side", "HOSTILE", "position_ft", List.of(22.5, 22.5))));
-		var tavernRender = renderer.render(tavern, Map.of("max_pixels", 960));
-		assertEquals("raster-7", tavernRender.transform().get("renderer_version"));
+		var tavernRender = renderer.render(tavern, Map.of("max_pixels", 960, "format", "BOTH"));
+		assertEquals(TacticalCartographer.RENDERER_VERSION, tavernRender.transform().get("renderer_version"));
+		assertNotNull(tavernRender.svg());
+		assertTrue(tavernRender.svg().startsWith("<?xml"));
 		assertArrayEquals(tavernRender.png(), renderer.render(tavern, Map.of("max_pixels", 960)).png());
 		Files.write(outDir.resolve("tavern-preview.png"), tavernRender.png());
 

@@ -28,8 +28,10 @@
  */
 package se.hirt.mcp.rpg.maps.carto;
 
+import se.hirt.mcp.rpg.maps.PngCodec;
 import se.hirt.mcp.rpg.maps.carto.CartoFont.Face;
 import se.hirt.mcp.rpg.maps.carto.CartoFont.Glyph;
+import se.hirt.mcp.rpg.maps.carto.DrawingList.ClipGroup;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.ElementGroup;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Fill;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.GlyphRun;
@@ -39,8 +41,13 @@ import se.hirt.mcp.rpg.maps.carto.DrawingList.Primitive;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Stamp;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Stroke;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.SymbolDef;
+import se.hirt.mcp.rpg.maps.carto.DrawingList.TextureFill;
 
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -67,18 +74,14 @@ public final class SvgWriter {
 		Set<String> usedSymbols = new LinkedHashSet<>();
 		Set<String> usedRegularGlyphs = new TreeSet<>();
 		Set<String> usedItalicGlyphs = new TreeSet<>();
+		List<ClipGroup> clipGroups = new ArrayList<>();
+		IdentityHashMap<ClipGroup, String> clipIds = new IdentityHashMap<>();
+		List<TextureFill> textureFills = new ArrayList<>();
+		IdentityHashMap<TextureFill, String> patternIds = new IdentityHashMap<>();
 
 		for (ElementGroup g : list.groups()) {
-			for (Primitive p : g.primitives()) {
-				if (p instanceof Stamp st) {
-					usedSymbols.add(st.symbolId());
-				} else if (p instanceof GlyphRun run && textMode == TextMode.OUTLINES) {
-					Set<String> target = run.italic() ? usedItalicGlyphs : usedRegularGlyphs;
-					for (PlacedGlyph pg : run.glyphs()) {
-						target.add(pg.glyphKey());
-					}
-				}
-			}
+			collectRefs(g.primitives(), textMode, usedSymbols, usedRegularGlyphs, usedItalicGlyphs, clipGroups, clipIds,
+					textureFills, patternIds);
 		}
 
 		StringBuilder sb = new StringBuilder(32_768);
@@ -98,7 +101,8 @@ public final class SvgWriter {
 			sb.append("<desc>").append(escapeText(list.subtitle())).append("</desc>\n");
 		}
 
-		if (!usedSymbols.isEmpty() || !usedRegularGlyphs.isEmpty() || !usedItalicGlyphs.isEmpty()) {
+		if (!usedSymbols.isEmpty() || !usedRegularGlyphs.isEmpty() || !usedItalicGlyphs.isEmpty()
+				|| !clipGroups.isEmpty() || !textureFills.isEmpty()) {
 			sb.append("<defs>\n");
 			for (var entry : list.symbols().entrySet()) {
 				if (!usedSymbols.contains(entry.getKey())) {
@@ -107,12 +111,31 @@ public final class SvgWriter {
 				SymbolDef sym = entry.getValue();
 				sb.append("<g id=\"s-").append(escapeAttr(sym.id())).append("\">");
 				for (Primitive p : sym.primitives()) {
-					emitPrimitive(sb, p, font, textMode);
+					emitPrimitive(sb, p, font, textMode, clipIds, patternIds);
 				}
 				sb.append("</g>\n");
 			}
 			emitGlyphDefs(sb, font.regular(), usedRegularGlyphs, "r");
 			emitGlyphDefs(sb, font.italic(), usedItalicGlyphs, "i");
+			for (ClipGroup cg : clipGroups) {
+				sb.append("<clipPath id=\"").append(clipIds.get(cg)).append("\">");
+				for (double[] r : cg.clipRects()) {
+					sb.append("<rect x=\"").append(CartoMath.fmt1(r[0])).append("\" y=\"").append(CartoMath.fmt1(r[1]))
+							.append("\" width=\"").append(CartoMath.fmt1(Math.max(0.0, r[2] - r[0])))
+							.append("\" height=\"").append(CartoMath.fmt1(Math.max(0.0, r[3] - r[1]))).append("\"/>");
+				}
+				sb.append("</clipPath>\n");
+			}
+			for (TextureFill tf : textureFills) {
+				String b64 = Base64.getEncoder().encodeToString(PngCodec.encode(tf.tile()));
+				sb.append("<pattern id=\"").append(patternIds.get(tf)).append("\" patternUnits=\"userSpaceOnUse\" x=\"")
+						.append(CartoMath.fmt1(tf.originX())).append("\" y=\"").append(CartoMath.fmt1(tf.originY()))
+						.append("\" width=\"").append(CartoMath.fmt2(tf.repeatRefPx())).append("\" height=\"")
+						.append(CartoMath.fmt2(tf.repeatRefPx())).append("\"><image width=\"")
+						.append(CartoMath.fmt2(tf.repeatRefPx())).append("\" height=\"")
+						.append(CartoMath.fmt2(tf.repeatRefPx())).append("\" href=\"data:image/png;base64,").append(b64)
+						.append("\"/></pattern>\n");
+			}
 			sb.append("</defs>\n");
 		}
 
@@ -132,13 +155,41 @@ public final class SvgWriter {
 				sb.append("<title>").append(escapeText(g.title())).append("</title>");
 			}
 			for (Primitive p : g.primitives()) {
-				emitPrimitive(sb, p, font, textMode);
+				emitPrimitive(sb, p, font, textMode, clipIds, patternIds);
 			}
 			sb.append("</g>\n");
 		}
 
 		sb.append("</svg>\n");
 		return sb.toString();
+	}
+
+	private static void collectRefs(
+		List<Primitive> primitives, TextMode textMode, Set<String> usedSymbols, Set<String> usedRegularGlyphs,
+		Set<String> usedItalicGlyphs, List<ClipGroup> clipGroups, IdentityHashMap<ClipGroup, String> clipIds,
+		List<TextureFill> textureFills, IdentityHashMap<TextureFill, String> patternIds) {
+		for (Primitive p : primitives) {
+			if (p instanceof Stamp st) {
+				usedSymbols.add(st.symbolId());
+			} else if (p instanceof GlyphRun run && textMode == TextMode.OUTLINES) {
+				Set<String> target = run.italic() ? usedItalicGlyphs : usedRegularGlyphs;
+				for (PlacedGlyph pg : run.glyphs()) {
+					target.add(pg.glyphKey());
+				}
+			} else if (p instanceof ClipGroup cg) {
+				if (!clipIds.containsKey(cg)) {
+					clipIds.put(cg, "clip-" + (clipGroups.size() + 1));
+					clipGroups.add(cg);
+				}
+				collectRefs(cg.primitives(), textMode, usedSymbols, usedRegularGlyphs, usedItalicGlyphs, clipGroups,
+						clipIds, textureFills, patternIds);
+			} else if (p instanceof TextureFill tf) {
+				if (!patternIds.containsKey(tf)) {
+					patternIds.put(tf, "pat-" + (textureFills.size() + 1));
+					textureFills.add(tf);
+				}
+			}
+		}
 	}
 
 	private static void emitGlyphDefs(StringBuilder sb, Face face, Set<String> keys, String prefix) {
@@ -153,7 +204,9 @@ public final class SvgWriter {
 		}
 	}
 
-	private static void emitPrimitive(StringBuilder sb, Primitive p, CartoFont font, TextMode textMode) {
+	private static void emitPrimitive(
+		StringBuilder sb, Primitive p, CartoFont font, TextMode textMode, IdentityHashMap<ClipGroup, String> clipIds,
+		IdentityHashMap<TextureFill, String> patternIds) {
 		if (p instanceof Fill f) {
 			if (f.path().isEmpty() || f.opacity() <= 0.0) {
 				return;
@@ -208,6 +261,23 @@ public final class SvgWriter {
 			}
 		} else if (p instanceof GlyphRun run) {
 			emitGlyphRun(sb, run, font, textMode);
+		} else if (p instanceof ClipGroup cg) {
+			sb.append("<g clip-path=\"url(#").append(clipIds.get(cg)).append(")\">");
+			for (Primitive child : cg.primitives()) {
+				emitPrimitive(sb, child, font, textMode, clipIds, patternIds);
+			}
+			sb.append("</g>");
+		} else if (p instanceof TextureFill tf) {
+			if (tf.path().isEmpty()) {
+				return;
+			}
+			sb.append("<path d=\"");
+			appendPath(sb, tf.path(), false);
+			sb.append("\" fill=\"url(#").append(patternIds.get(tf)).append(")\"");
+			if (tf.evenOdd()) {
+				sb.append(" fill-rule=\"evenodd\"");
+			}
+			sb.append("/>");
 		}
 	}
 

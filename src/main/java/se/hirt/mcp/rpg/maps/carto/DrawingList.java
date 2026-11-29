@@ -28,6 +28,8 @@
  */
 package se.hirt.mcp.rpg.maps.carto;
 
+import se.hirt.mcp.rpg.maps.PngCodec;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,7 +81,31 @@ public record DrawingList(double width, double height, String title, String subt
 	}
 
 	/** The complete set of vector drawing primitives. */
-	public sealed interface Primitive permits Fill, Stroke, Stamp, GlyphRun {
+	public sealed interface Primitive permits Fill, Stroke, Stamp, GlyphRun, ClipGroup, TextureFill {
+	}
+
+	/**
+	 * Clips all nested primitives strictly to the union of {@code clipRects}
+	 * ({@code [x0, y0, x1, y1]} in reference canvas pixels). Used by tactical maps for partially
+	 * observed props.
+	 */
+	public record ClipGroup(List<double[]> clipRects, List<Primitive> primitives) implements Primitive {
+		public ClipGroup {
+			List<double[]> copied = new ArrayList<>(clipRects.size());
+			for (double[] r : clipRects) {
+				copied.add(Arrays.copyOf(r, 4));
+			}
+			clipRects = Collections.unmodifiableList(copied);
+			primitives = List.copyOf(primitives);
+		}
+	}
+
+	/**
+	 * World-anchored repeating raster texture fill for user-imported custom PNG floor assets
+	 * ({@code asset:N}).
+	 */
+	public record TextureFill(PathData path, PngCodec.Raster tile, double originX, double originY, double repeatRefPx,
+			boolean evenOdd) implements Primitive {
 	}
 
 	/** Filled path (multi-ring holes supported via even-odd when {@code evenOdd} is true). */

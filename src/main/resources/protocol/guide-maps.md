@@ -38,8 +38,10 @@ Author country, regional, local, settlement and site maps as declarative vector 
    `INN`, `VOLCANO`, `OASIS`, `MINE`, `PORT`.
 7. **Watercourses, roads, borders & crossings (`RIVER`, `STREAM`, `LAKE`, `ROAD`, `TRACK`, `SEA_LANE`, `BORDER`,
    `BRIDGE`, `FORD`, `FERRY`, `PASS`):** Roads and tracks use `via: ["place-key", [x, y], "other-key"]` so endpoints
-   stay locked to places and shared stretches draw cleanly once. Place a `BRIDGE`, `FORD` or `FERRY` wherever a road
-   crosses a `RIVER` or `LAKE` (an `ISLAND` placed inside a `LAKE` cuts out dry land with inward lake waterlines). Use
+   stay locked to places and shared stretches draw cleanly once (at settlement/site scale, `via` also accepts `GATE`,
+   `BUILDING`, `SQUARE`, `PIER`, `DOCK`, `FOUNTAIN`, `MONUMENT` and `SHIP` keys). Place a `BRIDGE`, `FORD` or `FERRY`
+   wherever a road crosses a `RIVER` or `LAKE` (`crosses` auto-infers the nearest watercourse or ridge when omitted; an
+   `ISLAND` placed inside a `LAKE` cuts out dry land with inward lake waterlines). Use
    `BORDER` (`path` or `outline`, optional `color`: `PLUM|CRIMSON|INDIGO|AMBER|EMERALD`) for political frontiers.
 8. **Check & visually inspect (`world_map:CHECK` & `render_map`):** Resolve `WARN` findings (or silence deliberate
    exceptions via `accept`). Render `sheet:N` via `render_map` (`options`: `format: PNG|SVG|BOTH`, `window`, `as_of`,
@@ -48,6 +50,16 @@ Author country, regional, local, settlement and site maps as declarative vector 
    readable at MCP resource `rpg://campaigns/{campaign}/sheets/{sheet}/{audience}.svg`.
 9. **Publish (`world_map:SHEET {sheet, status: "LIVE"}`):** Promoting a sheet to `LIVE` connects its roads, places
    and roadside terrain directly into travel and roadside encounters.
+10. **Expand neighboring world tiles & render stitched overviews:** To expand a world map with neighboring regional
+    tiles, call `world_map:SHEET` with `adjacent_to: {sheet: "sheet:N", side: "NORTH|SOUTH|EAST|WEST"}` (inherits
+    `scale`, `unit` and `extent` dimensions automatically, creates a sibling `REGION` location when needed, and returns
+    `edge_handoffs` with the exact `[x, y]` border coordinates of rivers, coastlines, roads and biomes in the new tile's
+    local frame; `world_map:CHECK` verifies `SEAM_UNMATCHED` continuity). Call `render_map(campaign, "world")` (or pass
+    `options: {overview: true, sheets?: [...], show_tile_grid?: true}` on any `COUNTRY` sheet, and `world_map:DESCRIBE
+    {sheet: "world"}` for prose) to render a stitched multi-tile World Overview with continuous coastlines/rivers/roads
+    and parchment *Uncharted Lands* for unmapped quadrants. When zooming in to build a `SETTLEMENT` or `SITE` plan,
+    `world_map:FACTS {location}` includes `parent_world_context` (population targets, sea bearings, and incoming road/
+    river approach octants from the parent regional map).
 
 ### Cartographic Craft (Biomes, Hydrology & Regions)
 
@@ -163,17 +175,65 @@ cataclysm explains the anomaly):
    finite patrols, keys and keyed treasure before publishing; resolve item/creature definitions first.
 5. **Final graphics & mood pass (before publishing a SCENE or DUNGEON):** Make a dedicated visual dressing pass so
    the map feels alive and atmospheric rather than bare boxes:
-   - Assign fitting room `material` values (`WOOD`, `DARK_WOOD`, `STONE`, `ROUGH_STONE`, `DAMP_STONE`,
-     `COBBLESTONE`, `DECORATIVE_TILE`, `CARPET`, `EARTH`, `MUD`, `SAND`, `GRASS`, `FOREST`, `WATER`, `ICE`, `SNOW`).
+   - Assign fitting room `material` values — woods (`WOOD`, `OAK`, `MAHOGANY`, `WALNUT`, `DARK_WOOD`, `SPRUCE`, `PINE`,
+     `WEATHERED_WOOD`, `EBONY`), stones (`STONE`, `ROUGH_STONE`, `DAMP_STONE`, `COBBLESTONE`, `DECORATIVE_TILE`,
+     `MARBLE`, `GRANITE`, `SANDSTONE`, `BASALT`, `OBSIDIAN`), interiors (`CARPET`), or overland biomes matching the
+     local `world_map` (`EARTH`, `MUD`, `SAND`, `GRASS`, `FOREST`, `JUNGLE`, `SAVANNAH`, `STEPPE`, `MARSH`, `MOOR`,
+     `HEATH`, `DESERT`, `BADLANDS`, `ASHLAND`, `TUNDRA`, `GLACIER`, `WATER`, `ICE`, `SNOW`).
    - Assign recognizable `prop` names from `rpg://maps/catalog` to blocking/cover `objects` (`bar_counter`,
-     `table_rect` with `seating: 'benches'|'chairs'` or `seats: N`, `table_round` with `seats: N`, `hearth`,
-     `pillar_round`, `pillar_square`, `chest`, `altar`, `boulder`, `wagon`, `tent`) and add non-blocking `decor`
-     (`rug`, `carpet_runner`, `chair`, `stool`, `bookshelf`, `barrel`, `crate`, `brazier`, `torch_sconce`, `lantern`,
-     `tree`, `pine_tree`, `bush`, `rubble`, `puddle`, `cracks`, `scorch_mark`, `bloodstain`, `banner`, `campfire`)
-     plus mood `lights` (`{key, position_ft, level, preset|color, radius_ft, intensity}`).
-   - Call `render_map` on `preparation:N` with `audience: GM` to inspect and refine the draft before publishing.
+     `table_rect` with `seating: 'benches'|'chairs'` or `seats: N`, `table_round` with `seats: N`, `hearth`, `bed`,
+     `desk`, `wardrobe`, `washstand`, `stage`, `stairs_spiral`, `pillar_round`, `pillar_square`, `chest`, `altar`,
+     `boulder`, `wagon`, `tent`, `well`, `trough`, `stable_stall`, `hay_bale`, `woodpile`, `rowboat`) and add
+     non-blocking `decor` (`rug`, `carpet_runner`, `chair`, `stool`, `bookshelf`, `barrel`, `crate`, `chandelier`,
+     `window`, `trapdoor`, `brazier`, `torch_sconce`, `lantern`, `tree`, `pine_tree`, `bush`, `rubble`, `puddle`,
+     `cracks`, `scorch_mark`, `bloodstain`, `banner`, `campfire`) plus mood `lights` (`{key, position_ft, level,
+     preset|color, radius_ft, intensity}`).
+   - Combine orthogonal surface **`finish`** (e.g. `OAK`, `MAHOGANY`, `SPRUCE`, `WALNUT`, `MARBLE`, `OBSIDIAN`,
+     `SANDSTONE`) with prop **`variant`** (`RUSTIC`, `ORNATE`, `FEAST`, `STUDY`, `BROKEN`, `COOKING`, `FORGE`, `COT`,
+     `SINGLE`, `DOUBLE`, `CANOPY`, `WOVEN`, `FUR`, `TATTERED`, `FULL`, `SPARSE`, `SCROLLS`, `APOTHECARY`, `CUSHIONED`,
+     `THRONE`, `WOODEN`, `STRONGBOX`, `ARCANE`, `BLOOD`, `SHATTERED`, `OAK`, `AUTUMN`, `SNOWY`, `WILLOW`, `PALM`,
+     `DEAD`, `RIDGE`, `PAVILION`, `LEAN_TO`, `OPEN`, `COVERED`) and `tint` to match the venue's wealth and biome.
+   - Call `render_map` on `preparation:N` with `audience: GM` (supports `format: PNG|SVG|BOTH`) to inspect and refine
+     the draft before publishing.
    - Outside combat, `map_play:CORRECT_GEOMETRY` can also patch `decor`, `lights` and room `material` on an existing
      or incidental board.
+
+### Interior & Site Layout Craft (Inns, Shops, Manors & Encounters)
+
+Use realistic architectural plans and let the built-in layout helpers do coordinate/rotation math for you (query
+`rpg://maps/catalog` `building_grammars`, `furnish_kits` and `placement_helpers`):
+
+- **Declarative placement & room kits (work on your behalf during `BEGIN`/`REVISE`):**
+  - *Room `furnish` kits:* Set `furnish` on any room (`INN_TAPROOM`, `INN_KITCHEN`, `INN_LARDER`, `INN_CELLAR`,
+    `INN_BEDROOM`, `INN_BEDROOM_DOUBLE`, `INN_SUITE`, `INN_BUNKROOM`, `INN_OFFICE`, `UPPER_CORRIDOR`, `STABLE`, `PRIVY`,
+    `SHOPFRONT`, `SMITHY_FORGE`, `APOTHECARY`, `GREAT_HALL`, `VESTIBULE`, `PARLOR`, `DINING_ROOM`, `STUDY`,
+    `TEMPLE_SANCTUARY`, `GUARDROOM`, `ARMORY`, `HOLDING_CELL`, plus optional `wealth: 'RUSTIC'|'MODEST'|'WEALTHY'`) to
+    expand editable keyed `objects`/`decor`/exterior `window`s scaled to the room's dimensions and doorways.
+  - *Wall, corner & relative anchors:* Omit raw `[x, y]`/`rotation_deg` and specify `{room: 'taproom', wall: 'NORTH'|
+    'SOUTH'|'EAST'|'WEST', along?: 0..1, aisle_ft?: N}`, `{room: 'bed-1', corner: 'NW'}`, `{room: 'hall', anchor:
+    'CENTER'}`, or `{relative_to: 'hearth', side: 'FRONT'}`. Props snap flush to walls, slide clear of doorways/stairs,
+    and auto-orient to face into the room (`bar_counter` defaults to a 4.5 ft bartender aisle).
+  - *Vertical cores & upper-floor context:* Upper/cellar rooms can inherit footprints with `over_room` / `shell_of` (+
+    `jetty_ft`). Cross-level `STAIRS` connections auto-align `[x, y]` across floors; indoor `hearth`s auto-project
+    masonry `chimney_flue` piers onto upper stories (or pair via `stack_with`). Upper-floor renders (`level >= 1`)
+    automatically show pitched roofs (`roof: 'SHINGLE'|'SLATE'|'TILE'|'THATCH'`) over single-story wings and dimmed
+    outdoor courtyards below.
+  - *Architectural lint (`VALIDATE`):* Check `architectural_notes` / `optional_gaps` for unstacked hearths, blocked
+    flues, furniture facing walls, trapped bar/stall aisles, guest routes through kitchens, outdoor furniture, or
+    missing windows (silence intentional anomalies with `accept_architecture: true` or `accepted_architecture_codes`).
+- **Inns & taverns (1–3 floors above ground + optional cellar `level: -1`):**
+  - *Privacy spine:* Street/Road -> Entry/Taproom (public: `bar_counter` + 4.5 ft server aisle, `hearth` + `rug`, ~1
+    dining table per 120 sq ft with 5 ft walkways, **guest stairs visible from entry**) -> Service Spine (`Kitchen` with
+    `COOKING` hearth -> `Larder` & `Cellar` stairs -> Rear Yard Door to `woodpile`/`well`; never route guests through
+    the kitchen) -> **5 ft** Upper Corridor -> Private Bedrooms (`10×15`–`15×15 ft`), Corner Suite (stacked hearth),
+    Drovers' Bunkroom (`COT`s + lockers + table) & Innkeeper's Office (`desk` + `STRONGBOX`).
+  - *Coaching yard:* Enclose courtyard (`COBBLESTONE`/`EARTH`, `outdoor: true`) with walls + 10 ft double carriage
+    `GATE`, a **roofed `Stable` room** (side-by-side `stable_stall`s facing an 8–10 ft aisle), `well`, `trough`,
+    detached `Privy`, and soil patches beneath yard trees.
+- **General buildings & biomes:** Follow the same `Public -> Service -> Private` spine for shops/forges (`SHOPFRONT` ->
+  `SMITHY_FORGE`/`APOTHECARY` -> upper flat), manors (`Vestibule` -> `GREAT_HALL` -> kitchen/buttery -> solar/suites),
+  temples (`Narthex` -> `Nave` -> `Sanctuary` -> `Vestry`/`Crypt`) and guardhouses (`Gate` -> `GUARDROOM` -> locked
+  `ARMORY` & `HOLDING_CELL`s -> `BARRACKS`). Match finishes/variants to social class and local `world_map` biome.
 
 ## Spatial Play (`map_play` & `render_map`)
 
@@ -199,11 +259,11 @@ cataclysm explains the anomaly):
   rect_ft|polygon_ft|holes_ft}], doors?, portals?, bounds_ft?, walls?, terrain?, decor?, lights?}`, `reason`). During
   combat only ambient `illumination` / keyed `rooms:[{key, illumination}]` patches are allowed (writes a `GM_ONLY`
   `MAP_ILLUMINATION_CHANGED` event without spending an Action).
-- **Rendering, textures & bundles:** `render_map` returns PNG + text + `markers.move_origin_ft` for tactical maps,
-  or PNG/SVG + summary for `sheet:N` (`include_image: false` for text/SVG only). Import custom PNG textures with
-  `map_preparation:IMPORT_ASSET` (copied once; use `asset:N` as material or `material_overrides`).
-  `map_preparation:EXPORT_BUNDLE` / `IMPORT_BUNDLE` package/stage GM tactical snapshots with explicit
-  `source_ref_mappings` (never live loot/occupants, never a player handout or campaign checkpoint).
+- **Rendering, textures & bundles:** `render_map` returns deterministic vector-rendered PNG (or `format: SVG|BOTH`) +
+  text + `markers.move_origin_ft` for tactical maps, or PNG/SVG + summary for `sheet:N` (`include_image: false` for
+  text/SVG only). Import custom PNG textures with `map_preparation:IMPORT_ASSET` (copied once; use `asset:N` as material
+  or `material_overrides`). `map_preparation:EXPORT_BUNDLE` / `IMPORT_BUNDLE` package/stage GM tactical snapshots with
+  explicit `source_ref_mappings` (never live loot/occupants, never a player handout or campaign checkpoint).
 
 ## Semantic Locations (`world_travel:MATERIALIZE_LOCATION`)
 

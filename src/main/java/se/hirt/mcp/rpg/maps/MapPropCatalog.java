@@ -11,13 +11,21 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Curated catalog of general tabletop props, materials and lighting presets shared by authoring
- * guidance, validation and deterministic top-down rendering.
+ * Curated catalog of general tabletop props, material finishes, prop variants, lighting presets and
+ * interior layout archetypes shared by authoring guidance, validation and deterministic vector
+ * top-down rendering.
  */
 public final class MapPropCatalog {
 
 	public record PropSpec(String id, String category, double defaultWidthFt, double defaultHeightFt, boolean flat,
-			boolean decorativeDefault, double lightRadiusFt, int lightColor, String description, List<String> aliases) {
+			boolean decorativeDefault, double lightRadiusFt, int lightColor, String description, List<String> aliases,
+			List<String> variants) {
+		public PropSpec(String id, String category, double defaultWidthFt, double defaultHeightFt, boolean flat,
+				boolean decorativeDefault, double lightRadiusFt, int lightColor, String description,
+				List<String> aliases) {
+			this(id, category, defaultWidthFt, defaultHeightFt, flat, decorativeDefault, lightRadiusFt, lightColor,
+					description, aliases, List.of());
+		}
 	}
 
 	public record LightPreset(String id, double defaultRadiusFt, int color, double intensity, String description) {
@@ -27,8 +35,10 @@ public final class MapPropCatalog {
 	private static final Map<String, String> ALIASES = buildAliases(PROPS);
 	private static final Map<String, LightPreset> LIGHTS = buildLights();
 	private static final List<String> MATERIALS = List.of("STONE", "ROUGH_STONE", "DAMP_STONE", "COBBLESTONE",
-			"DECORATIVE_TILE", "WOOD", "DARK_WOOD", "CARPET", "EARTH", "MUD", "SAND", "GRASS", "FOREST", "WATER", "ICE",
-			"SNOW", "VOID");
+			"DECORATIVE_TILE", "MARBLE", "GRANITE", "SANDSTONE", "BASALT", "OBSIDIAN", "WOOD", "OAK", "MAHOGANY",
+			"WALNUT", "DARK_WOOD", "SPRUCE", "PINE", "WEATHERED_WOOD", "EBONY", "CARPET", "EARTH", "MUD", "SAND",
+			"GRASS", "FOREST", "JUNGLE", "SAVANNAH", "STEPPE", "MARSH", "MOOR", "HEATH", "DESERT", "BADLANDS",
+			"ASHLAND", "TUNDRA", "GLACIER", "WATER", "ICE", "SNOW", "VOID");
 
 	private MapPropCatalog() {
 	}
@@ -62,19 +72,59 @@ public final class MapPropCatalog {
 				}
 			}
 		}
-		StringBuilder hints = new StringBuilder();
-		for (String field : List.of("prop", "kind", "name", "label", "key")) {
-			Object raw = item.get(field);
-			if (raw != null) {
-				hints.append(' ').append(raw.toString().toLowerCase(Locale.ROOT));
-			}
-		}
-		String text = hints.toString();
+		String text = combinedHints(item);
 		if (text.isBlank()) {
 			return null;
 		}
+		if (text.contains("chimney") || text.contains("flue")) {
+			return PROPS.get("chimney_flue");
+		}
+		if (text.contains("privy") || text.contains("outhouse") || text.contains("latrine")
+				|| text.contains("garderobe")) {
+			return PROPS.get("privy");
+		}
+		if (text.contains("trapdoor") || text.contains("trap door") || text.contains("cellar hatch")
+				|| text.contains("floor hatch")) {
+			return PROPS.get("trapdoor");
+		}
 		if (text.contains("trap") || text.contains("pressure plate") || text.contains("tripwire")) {
 			return PROPS.get("trap_plate");
+		}
+		if (text.contains("window") || text.contains("casement") || text.contains("shutter")) {
+			return PROPS.get("window");
+		}
+		if (text.contains("chandelier") || text.contains("hanging wheel") || text.contains("candle wheel")) {
+			return PROPS.get("chandelier");
+		}
+		if (text.contains("spiral") && text.contains("stair")) {
+			return PROPS.get("stairs_spiral");
+		}
+		if (text.contains("stage") || text.contains("bard platform") || text.contains("musician platform")) {
+			return PROPS.get("stage");
+		}
+		if (text.contains("wardrobe") || text.contains("armoire") || text.contains("cupboard")) {
+			return PROPS.get("wardrobe");
+		}
+		if (text.contains("washstand") || text.contains("washbasin") || text.contains("wash basin")) {
+			return PROPS.get("washstand");
+		}
+		if (text.contains("desk") || text.contains("writing table") || text.contains("lectern")) {
+			return PROPS.get("desk");
+		}
+		if (text.contains("stable") || text.contains("horse stall") || text.contains("manger")) {
+			return PROPS.get("stable_stall");
+		}
+		if (text.contains("hay") || text.contains("straw bale") || text.contains("fodder")) {
+			return PROPS.get("hay_bale");
+		}
+		if (text.contains("trough") || text.contains("horse water")) {
+			return PROPS.get("trough");
+		}
+		if (text.contains("woodpile") || text.contains("firewood") || text.contains("log stack")) {
+			return PROPS.get("woodpile");
+		}
+		if (text.contains("rowboat") || text.contains("skiff") || text.contains("dinghy") || text.contains("boat")) {
+			return PROPS.get("rowboat");
 		}
 		if (text.contains("round") && text.contains("table")) {
 			return PROPS.get("table_round");
@@ -83,7 +133,7 @@ public final class MapPropCatalog {
 				|| text.contains("counter")) {
 			return PROPS.get("bar_counter");
 		}
-		if (text.contains("table") || text.contains("desk") || text.contains("workbench")) {
+		if (text.contains("table") || text.contains("workbench")) {
 			return PROPS.get("table_rect");
 		}
 		if (text.contains("stool")) {
@@ -95,7 +145,7 @@ public final class MapPropCatalog {
 		if (text.contains("chair") || text.contains("throne")) {
 			return PROPS.get("chair");
 		}
-		if (text.contains("hearth") || text.contains("fireplace")) {
+		if (text.contains("hearth") || text.contains("fireplace") || text.contains("stove") || text.contains("oven")) {
 			return PROPS.get("hearth");
 		}
 		if (text.contains("campfire") || text.contains("bonfire") || text.contains("firepit")) {
@@ -110,7 +160,7 @@ public final class MapPropCatalog {
 		if (text.contains("lantern") || text.contains("candle") || text.contains("lamp")) {
 			return PROPS.get("lantern");
 		}
-		if (text.contains("chest") || text.contains("strongbox") || text.contains("coffer")) {
+		if (text.contains("chest") || text.contains("strongbox") || text.contains("coffer") || text.contains("trunk")) {
 			return PROPS.get("chest");
 		}
 		if (text.contains("barrel") || text.contains("cask") || text.contains("keg")) {
@@ -120,7 +170,7 @@ public final class MapPropCatalog {
 			return PROPS.get("crate");
 		}
 		if (text.contains("bookshelf") || text.contains("bookcase") || text.contains("shelf")
-				|| text.contains("cabinet") || text.contains("wardrobe")) {
+				|| text.contains("cabinet") || text.contains("apothecary")) {
 			return PROPS.get("bookshelf");
 		}
 		if (text.contains("bed") || text.contains("cot") || text.contains("bunk")) {
@@ -129,7 +179,8 @@ public final class MapPropCatalog {
 		if (text.contains("runner")) {
 			return PROPS.get("carpet_runner");
 		}
-		if (text.contains("rug") || text.contains("carpet") || text.contains("tapestry")) {
+		if (text.contains("rug") || text.contains("carpet") || text.contains("pelt") || text.contains("bearskin")
+				|| text.contains("wolfskin")) {
 			return PROPS.get("rug");
 		}
 		if (text.contains("altar") || text.contains("shrine") || text.contains("dais")) {
@@ -138,7 +189,10 @@ public final class MapPropCatalog {
 		if (text.contains("sarcophagus") || text.contains("tomb") || text.contains("coffin")) {
 			return PROPS.get("sarcophagus");
 		}
-		if (text.contains("fountain") || text.contains("well") || text.contains("basin")) {
+		if (text.contains("well") && !text.contains("dwell") && !text.contains("jewel") && !text.contains("inkwell")) {
+			return PROPS.get("well");
+		}
+		if (text.contains("fountain") || text.contains("basin")) {
 			return PROPS.get("fountain");
 		}
 		if (text.contains("statue") || text.contains("idol")) {
@@ -168,7 +222,7 @@ public final class MapPropCatalog {
 		if (text.contains("stump")) {
 			return PROPS.get("stump");
 		}
-		if (text.contains("tree") || text.contains("oak") || text.contains("willow")) {
+		if (text.contains("tree") || text.contains("oak") || text.contains("willow") || text.contains("palm")) {
 			return PROPS.get("tree");
 		}
 		if (text.contains("bush") || text.contains("shrub") || text.contains("hedge") || text.contains("bramble")) {
@@ -195,10 +249,200 @@ public final class MapPropCatalog {
 		if (text.contains("blood")) {
 			return PROPS.get("bloodstain");
 		}
-		if (text.contains("banner") || text.contains("flag")) {
+		if (text.contains("banner") || text.contains("flag") || text.contains("tapestry")) {
 			return PROPS.get("banner");
 		}
 		return null;
+	}
+
+	/**
+	 * Resolves the optional visual {@code variant} (e.g. {@code ORNATE}, {@code FUR},
+	 * {@code COVERED}, {@code COOKING}, {@code CANOPY}, {@code SNOWY}, {@code PALM}, {@code DEAD})
+	 * from the explicit {@code variant} field or natural naming cues.
+	 */
+	public static String resolveVariant(Map<String, Object> item) {
+		if (item == null) {
+			return "";
+		}
+		Object explicit = item.get("variant");
+		if (explicit != null && !explicit.toString().isBlank()) {
+			return normalize(explicit.toString()).toUpperCase(Locale.ROOT);
+		}
+		String state = String.valueOf(item.getOrDefault("state", "")).toUpperCase(Locale.ROOT);
+		if ("DESTROYED".equals(state) || "BROKEN".equals(state)) {
+			return "BROKEN";
+		}
+		String text = combinedHints(item);
+		if (text.contains("bearskin") || text.contains("wolfskin") || text.contains("pelt") || text.contains("fur")) {
+			return "FUR";
+		}
+		if (text.contains("tattered") || text.contains("frayed") || text.contains("worn")) {
+			return "TATTERED";
+		}
+		if (text.contains("canopy") || text.contains("four poster") || text.contains("four-poster")) {
+			return "CANOPY";
+		}
+		if (text.contains("double bed")) {
+			return "DOUBLE";
+		}
+		if (text.contains("cot") || text.contains("pallet") || text.contains("bunk")) {
+			return "COT";
+		}
+		if (text.contains("cooking") || text.contains("kitchen") || text.contains("stove") || text.contains("oven")) {
+			return "COOKING";
+		}
+		if (text.contains("forge")) {
+			return "FORGE";
+		}
+		if (text.contains("feast") || text.contains("banquet")) {
+			return "FEAST";
+		}
+		if (text.contains("study") || text.contains("ledger") || text.contains("writing")) {
+			return "STUDY";
+		}
+		if (text.contains("overturned") || text.contains("broken") || text.contains("smashed")
+				|| text.contains("shattered")) {
+			return "BROKEN";
+		}
+		if (text.contains("throne")) {
+			return "THRONE";
+		}
+		if (text.contains("cushioned") || text.contains("upholstered") || text.contains("armchair")) {
+			return "CUSHIONED";
+		}
+		if (text.contains("apothecary") || text.contains("alchemy") || text.contains("potion")) {
+			return "APOTHECARY";
+		}
+		if (text.contains("scroll")) {
+			return "SCROLLS";
+		}
+		if (text.contains("sparse") || text.contains("empty") || text.contains("dusty")) {
+			return "SPARSE";
+		}
+		if (text.contains("strongbox") || text.contains("iron chest") || text.contains("safe")) {
+			return "STRONGBOX";
+		}
+		if (text.contains("covered") || text.contains("canvas wagon")) {
+			return "COVERED";
+		}
+		if (text.contains("pavilion")) {
+			return "PAVILION";
+		}
+		if (text.contains("lean-to") || text.contains("lean to")) {
+			return "LEAN_TO";
+		}
+		if (text.contains("snowy") || text.contains("frosted") || text.contains("winter")) {
+			return "SNOWY";
+		}
+		if (text.contains("autumn") || text.contains("fall ") || text.contains("golden oak")) {
+			return "AUTUMN";
+		}
+		if (text.contains("willow")) {
+			return "WILLOW";
+		}
+		if (text.contains("palm")) {
+			return "PALM";
+		}
+		if (text.contains("dead") || text.contains("gnarled") || text.contains("withered")
+				|| text.contains("blighted")) {
+			return "DEAD";
+		}
+		if (text.contains("blood")) {
+			return "BLOOD";
+		}
+		if (text.contains("arcane") || text.contains("rune") || text.contains("magical")) {
+			return "ARCANE";
+		}
+		if (text.contains("ornate") || text.contains("gilded") || text.contains("noble") || text.contains("carved")
+				|| text.contains("luxury")) {
+			return "ORNATE";
+		}
+		if (text.contains("rustic") || text.contains("rough") || text.contains("crude")) {
+			return "RUSTIC";
+		}
+		return "";
+	}
+
+	/**
+	 * Resolves a named surface finish (wood, stone or fabric) from {@code material},
+	 * {@code finish}, {@code tint} or natural-language cues in {@code prop}/{@code name} (e.g.
+	 * {@code "mahogany table"} -> {@code "MAHOGANY"}, {@code "spruce bench"} -> {@code "SPRUCE"}).
+	 */
+	public static String resolveFinish(Map<String, Object> item) {
+		if (item == null) {
+			return "";
+		}
+		for (String field : List.of("finish", "material", "tint")) {
+			Object raw = item.get(field);
+			if (raw != null && !raw.toString().isBlank()) {
+				String norm = normalize(raw.toString()).toUpperCase(Locale.ROOT);
+				if (isKnownFinish(norm)) {
+					return norm;
+				}
+			}
+		}
+		String text = combinedHints(item);
+		if (text.contains("mahogany")) {
+			return "MAHOGANY";
+		}
+		if (text.contains("walnut")) {
+			return "WALNUT";
+		}
+		if (text.contains("ebony") || text.contains("lacquered")) {
+			return "EBONY";
+		}
+		if (text.contains("spruce")) {
+			return "SPRUCE";
+		}
+		if (text.contains("birch")) {
+			return "BIRCH";
+		}
+		if (text.contains("pine") && !text.contains("pine tree") && !text.contains("pine_tree")) {
+			return "PINE";
+		}
+		if (text.contains("driftwood") || text.contains("weathered")) {
+			return "WEATHERED_WOOD";
+		}
+		if (text.contains("oak") && !text.contains("oak tree") && !text.contains("oak_tree")) {
+			return "OAK";
+		}
+		if (text.contains("marble")) {
+			return "MARBLE";
+		}
+		if (text.contains("obsidian")) {
+			return "OBSIDIAN";
+		}
+		if (text.contains("basalt")) {
+			return "BASALT";
+		}
+		if (text.contains("sandstone")) {
+			return "SANDSTONE";
+		}
+		if (text.contains("granite")) {
+			return "GRANITE";
+		}
+		return "";
+	}
+
+	private static boolean isKnownFinish(String norm) {
+		return switch (norm) {
+		case "OAK", "MAHOGANY", "WALNUT", "DARK_WOOD", "SPRUCE", "PINE", "BIRCH", "WEATHERED_WOOD", "DRIFTWOOD",
+				"EBONY", "LIMESTONE", "STONE", "GRANITE", "MARBLE", "SANDSTONE", "BASALT", "OBSIDIAN", "DAMP_STONE",
+				"ROUGH_STONE" ->
+			true;
+		default -> false;
+		};
+	}
+
+	private static String combinedHints(Map<String, Object> item) {
+		StringBuilder hints = new StringBuilder();
+		for (String field : List.of("prop", "kind", "name", "label", "key")) {
+			Object raw = item.get(field);
+			if (raw != null) {
+				hints.append(' ').append(raw.toString().toLowerCase(Locale.ROOT));
+			}
+		}
+		return hints.toString();
 	}
 
 	public static LightPreset lightPreset(String name) {
@@ -232,21 +476,29 @@ public final class MapPropCatalog {
 		if (raw.isEmpty()) {
 			return null;
 		}
-		String upper = raw.toUpperCase(Locale.ROOT);
+		String upper = normalize(raw).toUpperCase(Locale.ROOT);
 		Integer named = switch (upper) {
 		case "OAK", "WOOD", "WARM_WOOD" -> 0xff9a6e42;
-		case "DARK_WOOD", "MAHOGANY", "EBONY" -> 0xff5c3b23;
-		case "PINE", "PALE_WOOD", "BIRCH" -> 0xffc29b67;
-		case "STONE", "GREY", "GRAY" -> 0xff8d8d84;
-		case "DARK_STONE", "SLATE" -> 0xff5a5d60;
-		case "MARBLE", "IVORY", "CREAM", "WHITE" -> 0xffdfd8c8;
+		case "MAHOGANY", "CHERRY" -> 0xff6e3226;
+		case "WALNUT", "DARK_WOOD" -> 0xff5a3c24;
+		case "EBONY" -> 0xff302825;
+		case "SPRUCE", "PINE", "PALE_WOOD", "BIRCH" -> 0xffcaa46e;
+		case "WEATHERED_WOOD", "DRIFTWOOD" -> 0xff8d877c;
+		case "STONE", "LIMESTONE", "GREY", "GRAY" -> 0xff9d988c;
+		case "GRANITE", "DARK_STONE", "SLATE" -> 0xff696c70;
+		case "SANDSTONE" -> 0xffc49c68;
+		case "BASALT" -> 0xff494b50;
+		case "OBSIDIAN" -> 0xff2b2934;
+		case "MARBLE", "IVORY", "CREAM", "WHITE", "LINEN" -> 0xffe2dcd0;
+		case "BURLAP", "CANVAS" -> 0xffbba882;
 		case "IRON", "STEEL" -> 0xff585e66;
-		case "BRASS", "GOLD", "AMBER" -> 0xffcfa042;
+		case "SILVER" -> 0xffc6ccd4;
+		case "BRASS", "GOLD", "AMBER", "OCHRE" -> 0xffcfa042;
 		case "COPPER", "BRONZE" -> 0xffb36c3e;
 		case "CRIMSON", "RED", "BURGUNDY" -> 0xff963434;
-		case "BLUE", "NAVY", "INDIGO" -> 0xff355780;
+		case "BLUE", "NAVY", "INDIGO", "ROYAL_BLUE" -> 0xff355780;
 		case "GREEN", "EMERALD", "FOREST" -> 0xff3e6b43;
-		case "PURPLE", "VIOLET", "ARCANE" -> 0xff7b52ab;
+		case "PURPLE", "VIOLET", "PLUM", "ARCANE" -> 0xff7b52ab;
 		case "TEAL", "CYAN", "ICE" -> 0xff4b97a8;
 		case "WARM", "TORCH", "FIRE", "ORANGE" -> 0xffffa94d;
 		case "COOL", "MOONLIGHT" -> 0xff8cb4e8;
@@ -277,6 +529,9 @@ public final class MapPropCatalog {
 			if (spec.lightRadiusFt() > 0) {
 				entry.put("light_radius_ft", spec.lightRadiusFt());
 			}
+			if (!spec.variants().isEmpty()) {
+				entry.put("variants", spec.variants());
+			}
 			entry.put("description", spec.description());
 			propsByCategory.computeIfAbsent(spec.category(), ignored -> new ArrayList<>()).add(entry);
 		}
@@ -285,19 +540,64 @@ public final class MapPropCatalog {
 			lightList.add(Map.of("preset", preset.id(), "default_radius_ft", preset.defaultRadiusFt(), "description",
 					preset.description()));
 		}
+		var materialGroups = new LinkedHashMap<String, List<String>>();
+		materialGroups.put("woods",
+				List.of("WOOD", "OAK", "MAHOGANY", "WALNUT", "DARK_WOOD", "SPRUCE", "PINE", "WEATHERED_WOOD", "EBONY"));
+		materialGroups.put("stones", List.of("STONE", "ROUGH_STONE", "DAMP_STONE", "COBBLESTONE", "DECORATIVE_TILE",
+				"MARBLE", "GRANITE", "SANDSTONE", "BASALT", "OBSIDIAN"));
+		materialGroups.put("grounds_and_biomes",
+				List.of("CARPET", "EARTH", "MUD", "SAND", "GRASS", "FOREST", "JUNGLE", "SAVANNAH", "STEPPE", "MARSH",
+						"MOOR", "HEATH", "DESERT", "BADLANDS", "ASHLAND", "TUNDRA", "GLACIER", "WATER", "ICE", "SNOW",
+						"VOID"));
+		materialGroups.put("textiles_and_metals", List.of("CRIMSON", "ROYAL_BLUE", "EMERALD", "PLUM", "GOLD", "IVORY",
+				"BURLAP", "IRON", "BRASS", "COPPER", "SILVER"));
+
+		var archetypes = new LinkedHashMap<String, Object>();
+		archetypes.put("inn", Map.of("floors", "1-3 stories above ground (plus optional cellar level -1).",
+				"ground_floor",
+				"Taproom (WOOD/OAK/SPRUCE floor, bar_counter serving ale/mead with stools, stone hearth + rug, mixed table_round & table_rect with 5 ft aisles, stairs up), connected backroom/kitchen (STONE floor, cooking hearth, prep table, barrels/crates, trapdoor or cellar stairs, back service door), optional private parlor.",
+				"upper_floors",
+				"Aligned stairwell & chimney, 5 ft+ corridor, mix of private guest bedrooms (bed, chest, washstand/desk, lockable door, exterior window) and bunkroom cots or innkeeper office.",
+				"exterior_and_cellar",
+				"Optional DAMP_STONE cellar (level -1) with ale/mead casks & crates; for coaching/village inns add cobblestone/earth yard with stable_stall, hay_bale, well/trough, woodpile and privy."));
+		archetypes.put("manor_or_shop",
+				"Match finishes to wealth (MAHOGANY/MARBLE/CANOPY beds/ORNATE tables/chandelier for noble halls; OAK/SPRUCE/counters/crates/desk for workshops & merchants); always include a rear exit and exterior windows.");
+		archetypes.put("crypt_or_dungeon",
+				"DAMP_STONE/ROUGH_STONE/DECORATIVE_TILE floors, DARK default with explicit braziers/torches/arcane altar, pillars, sarcophagi, rubble, floor cracks, puddles, and multiple tactical routes.");
+		archetypes.put("roadside_camp",
+				"Match local world_map biome ground (GRASS/FOREST/DESERT/TUNDRA/ASHLAND/MARSH/etc.), winding road, cover boulders/wagon/trees (OAK/AUTUMN/SNOWY/PALM/DEAD), campfire and tents.");
+
 		var result = new LinkedHashMap<String, Object>();
 		result.put("materials", MATERIALS);
+		result.put("material_groups", materialGroups);
 		result.put("props", propsByCategory);
 		result.put("light_presets", lightList);
-		result.put("prop_options", Map.of("rotation_deg", "Orientation in degrees (0-360, clockwise from north).",
-				"tint", "Optional named tint (OAK, DARK_WOOD, CRIMSON, BLUE, GREEN, GOLD, MARBLE, ARCANE) or #RRGGBB.",
+		result.put("archetypes", archetypes);
+		result.put("building_grammars", MapBuildingGrammars.grammars());
+		result.put("furnish_kits", MapBuildingGrammars.furnishKits());
+		result.put("placement_helpers", Map.of("room_wall_anchor",
+				"{room:'key', wall:'NORTH'|'SOUTH'|'EAST'|'WEST', along?:0..1, offset_ft?:N, inset_ft?:N, aisle_ft?:N} snaps flush to the wall, avoids doorways, and auto-sets room-facing rotation_deg (bar_counter defaults to a 4.5 ft bartender aisle).",
+				"corner_and_center",
+				"{room:'key', corner:'NW'|'NE'|'SW'|'SE'} or {room:'key', anchor:'CENTER', dx_ft?:N, dy_ft?:N}.",
+				"relative_to",
+				"{relative_to:'otherKey', side?:'FRONT'|'BACK'|'LEFT'|'RIGHT', gap_ft?:N, lateral_ft?:N} places rugs in front of hearths, stools along bars, or chairs at desks.",
+				"vertical_cores",
+				"Upper rooms support over_room / shell_of (+ optional jetty_ft). Cross-level STAIRS connections auto-align [x,y] across floors; indoor hearths auto-project masonry chimney_flue piers onto upper floors (or pair via stack_with).",
+				"room_furnish",
+				"Set furnish:'INN_TAPROOM'|'INN_KITCHEN'|'INN_BEDROOM'|'INN_SUITE'|'INN_BUNKROOM'|'STABLE'|... (plus optional wealth:'RUSTIC'|'MODEST'|'WEALTHY') on a room to expand editable keyed furnishings automatically."));
+		result.put("prop_options", Map.of("variant",
+				"Optional visual variant (e.g. RUSTIC, ORNATE, FEAST, STUDY, BROKEN, COOKING, CANOPY, COT, FUR, COVERED, PAVILION, AUTUMN, SNOWY, PALM, DEAD, APOTHECARY, ARCANE, BLOOD); also inferred from natural prop names.",
+				"finish",
+				"Optional wood or stone finish (OAK, MAHOGANY, WALNUT, SPRUCE, PINE, WEATHERED_WOOD, EBONY, MARBLE, GRANITE, SANDSTONE, BASALT, OBSIDIAN); also accepted in material or tint.",
+				"rotation_deg", "Orientation in degrees (0-360, clockwise from north).", "tint",
+				"Optional named tint (OAK, MAHOGANY, SPRUCE, CRIMSON, ROYAL_BLUE, EMERALD, PLUM, GOLD, MARBLE, ARCANE) or #RRGGBB.",
 				"seats", "Optional integer chair count on table_round or table_rect (auto-places tucked chairs).",
 				"seating", "Optional 'chairs' or 'benches' on table_rect.", "clutter",
 				"Optional true to draw small tabletop accents (mugs/plates/parchment)."));
 		result.put("layer_guidance", Map.of("objects",
-				"Tactical/interactive furnishings with collision, cover, state or canonical loot (bar counters, heavy tables, pillars, chests, boulders).",
+				"Tactical/interactive furnishings with collision, cover, state or canonical loot (bar counters, heavy tables, pillars, chests, boulders, wagons).",
 				"decor",
-				"Non-blocking visual set dressing that never impedes movement or clutters combat summaries (rugs, tucked chairs, wall sconces, floor cracks, bushes, banners).",
+				"Non-blocking visual set dressing that never impedes movement or clutters combat summaries (rugs, tucked chairs, wall sconces, windows, trapdoors, chandeliers, floor cracks, bushes, banners).",
 				"lights",
 				"Purely visual mood light pools ({key, position_ft:[x,y], level, preset|color, radius_ft, intensity}). Mechanical vision still uses map/room illumination."));
 		return result;
@@ -306,29 +606,89 @@ public final class MapPropCatalog {
 	/** Concise tactical brief injected into SCENE/DUNGEON preparations. */
 	public static Map<String, Object> tacticalBrief() {
 		return Map.of("purpose",
-				"Author playable geometry first, then run a final graphics and mood pass before publishing so the map reads clearly and feels alive.",
+				"Author believable, playable architecture first, then run a final graphics and mood pass with fitting finishes, prop variants and lighting so the map reads clearly and feels alive.",
 				"workflow",
-				List.of("1. Establish room shapes, doors, lighting level (BRIGHT/DIM/DARK), tactical cover/objects, challenges and loot.",
-						"2. Final graphics pass: pick fitting room materials (WOOD, STONE, ROUGH_STONE, DAMP_STONE, COBBLESTONE, DECORATIVE_TILE, CARPET, EARTH, GRASS), assign recognizable prop names to furnishings, add non-blocking decor (rugs, chairs, rubble, bushes, floor wear) and mood lights (hearth, brazier, torch_sconce, campfire, lantern or explicit lights).",
-						"3. Optionally call render_map on this preparation:N with audience GM to inspect the visual layout before calling map_preparation:PUBLISH."),
+				List.of("1. Establish logical rooms (privacy spine: public entry/taproom -> service kitchen/larder/cellar -> upper 5-6 ft corridor -> private bedrooms), doors, aligned multi-floor stairs, lighting level (BRIGHT/DIM/DARK), challenges and loot.",
+						"2. Let authoring helpers do coordinate math for you: set room furnish kits (e.g. furnish:'INN_TAPROOM'|'INN_KITCHEN'|'INN_BEDROOM'|'INN_SUITE'|'INN_BUNKROOM'|'INN_OFFICE'|'STABLE'|'SHOPFRONT'|'GREAT_HALL', wealth:'RUSTIC'|'MODEST'|'WEALTHY') or anchor props declaratively with {room, wall:'NORTH'|'SOUTH'|'EAST'|'WEST', along}, {room, corner:'NW'}, or {relative_to:'hearth', side:'FRONT'}.",
+						"3. Review architectural_notes / optional_gaps from VALIDATE (unstacked chimneys, facing-into-wall, blocked bar/stall aisles, circulation through kitchen, missing windows) and customize finishes/variants.",
+						"4. Call render_map on this preparation:N with audience GM to inspect each floor (upper stories automatically show lower roofs and dimmed courtyards) before calling map_preparation:PUBLISH."),
 				"common_props",
-				Map.of("interior",
-						List.of("table_rect (supports seating:'chairs'|'benches', seats:N, clutter:true)",
-								"table_round (supports seats:N, clutter:true)", "chair", "stool", "bench",
-								"bar_counter", "hearth", "bed", "bookshelf", "rug", "crate", "barrel", "chest"),
-						"dungeon",
-						List.of("pillar_round", "pillar_square", "altar", "brazier", "torch_sconce", "lantern",
-								"statue", "fountain", "sarcophagus", "rubble", "pit", "weapon_rack", "anvil",
-								"cauldron"),
+				Map.of("interior", List.of(
+						"table_rect (variants: RUSTIC|ORNATE|FEAST|STUDY|BROKEN; seating:'chairs'|'benches', seats:N, clutter:true)",
+						"table_round (variants: RUSTIC|ORNATE|FEAST|BROKEN; seats:N, clutter:true)",
+						"bar_counter (RUSTIC|ORNATE)", "hearth (STONE|COOKING|ORNATE|FORGE)",
+						"bed (COT|SINGLE|DOUBLE|CANOPY)", "rug (WOVEN|ORNATE|FUR|TATTERED)",
+						"chair (RUSTIC|CUSHIONED|THRONE)", "stool", "bench", "desk", "wardrobe", "washstand",
+						"bookshelf (FULL|SPARSE|SCROLLS|APOTHECARY)", "chandelier", "stage", "window", "trapdoor",
+						"stairs_spiral", "crate", "barrel", "chest (WOODEN|ORNATE|STRONGBOX)"), "dungeon",
+						List.of("pillar_round", "pillar_square", "altar (STONE|ARCANE|BLOOD|SHATTERED)", "brazier",
+								"torch_sconce", "lantern", "statue", "fountain", "sarcophagus", "rubble", "pit",
+								"weapon_rack", "anvil", "cauldron"),
 						"outdoor",
-						List.of("tree", "pine_tree", "bush", "boulder", "stump", "campfire", "tent", "wagon"),
-						"ground_detail",
-						List.of("carpet_runner", "puddle", "cracks", "scorch_mark", "bloodstain", "banner")),
+						List.of("tree (OAK|AUTUMN|SNOWY|WILLOW|PALM|DEAD)", "pine_tree (GREEN|SNOWY|DEAD)", "bush",
+								"boulder", "stump", "campfire", "tent (RIDGE|PAVILION|LEAN_TO)",
+								"wagon (OPEN|COVERED|BROKEN)", "well", "trough", "hay_bale", "stable_stall", "woodpile",
+								"rowboat"),
+						"ground_detail", List.of("carpet_runner (WOVEN|ORNATE|TATTERED)", "puddle", "cracks",
+								"scorch_mark", "bloodstain", "banner", "trap_plate")),
 				"catalog_resource", "rpg://maps/catalog");
 	}
 
 	public static List<String> materials() {
 		return MATERIALS;
+	}
+
+	/**
+	 * Determines whether a room or zone represents an unroofed outdoor space (yard, street, garden,
+	 * balcony, wilderness) rather than an enclosed roofed building interior. Explicit
+	 * {@code outdoor} or {@code roofed}/{@code roof} flags always win.
+	 */
+	public static boolean isOutdoorRoom(Map<String, Object> room) {
+		if (room == null) {
+			return false;
+		}
+		if (room.get("outdoor") instanceof Boolean b) {
+			return b;
+		}
+		if (room.get("roofed") instanceof Boolean b) {
+			return !b;
+		}
+		Object roof = room.get("roof");
+		if (roof != null && !roof.toString().isBlank()) {
+			return "NONE".equalsIgnoreCase(roof.toString().trim()) || "OPEN".equalsIgnoreCase(roof.toString().trim());
+		}
+		String hints = (String.valueOf(room.getOrDefault("key", "")) + " "
+				+ String.valueOf(room.getOrDefault("name", "")) + " " + String.valueOf(room.getOrDefault("kind", "")))
+				.toLowerCase(Locale.ROOT);
+		// Indoor room head-nouns ("Courtyard Room", "Garden Suite", "Roadside Taproom") are always indoor
+		if (hints.contains("room") || hints.contains("chamber") || hints.contains("suite") || hints.contains("parlor")
+				|| hints.contains("parlour") || hints.contains("office") || hints.contains("study")
+				|| hints.contains("hall") || hints.contains("corridor") || hints.contains("landing")
+				|| hints.contains("vestibule") || hints.contains("taproom") || hints.contains("cellar")
+				|| hints.contains("vault") || hints.contains("larder") || hints.contains("pantry")
+				|| hints.contains("scullery") || hints.contains("privy") || hints.contains("outhouse")
+				|| hints.contains("armory") || hints.contains("sanctuary") || hints.contains("nave")
+				|| hints.contains("crypt")) {
+			return false;
+		}
+		if (hints.contains("yard") || hints.contains("courtyard") || hints.contains("street") || hints.contains("road")
+				|| hints.contains("alley") || hints.contains("garden") || hints.contains("plaza")
+				|| hints.contains("square") || hints.contains("paddock") || hints.contains("exterior")
+				|| hints.contains("outside") || hints.contains("clearing") || hints.contains("balcony")
+				|| hints.contains("terrace") || hints.contains("rooftop") || hints.contains("camp")) {
+			return true;
+		}
+		if (hints.contains("stable") || hints.contains("barn") || hints.contains("shed")
+				|| hints.contains("coach house") || hints.contains("coachhouse") || hints.contains("kitchen")) {
+			return false;
+		}
+		String mat = String.valueOf(room.getOrDefault("material", "STONE")).trim().toUpperCase(Locale.ROOT);
+		return switch (mat) {
+		case "GRASS", "FOREST", "WOODLAND", "JUNGLE", "SAVANNAH", "STEPPE", "MARSH", "SWAMP", "MOOR", "HEATH", "DESERT",
+				"BADLANDS", "ASHLAND", "TUNDRA", "GLACIER", "SNOW", "WATER", "SHALLOW_WATER", "LAKE", "ICE" ->
+			true;
+		default -> false;
+		};
 	}
 
 	private static String normalize(String raw) {
@@ -338,44 +698,86 @@ public final class MapPropCatalog {
 	private static Map<String, PropSpec> buildProps() {
 		var map = new LinkedHashMap<String, PropSpec>();
 		add(map, new PropSpec("table_rect", "interior", 6.0, 3.0, false, false, 0, 0,
-				"Rectangular wooden table; supports seats:N, seating:'chairs'|'benches', clutter:true.",
+				"Rectangular wooden table; supports finish (OAK/MAHOGANY/SPRUCE...), variant, seats:N, seating:'chairs'|'benches', clutter:true.",
 				List.of("rectangular_wooden_table", "rectangular_table", "wooden_table", "table", "banquet_table",
-						"dining_table", "desk", "workbench")));
+						"dining_table", "workbench"),
+				List.of("RUSTIC", "ORNATE", "FEAST", "STUDY", "BROKEN")));
 		add(map, new PropSpec("table_round", "interior", 4.0, 4.0, false, false, 0, 0,
-				"Round wooden table; supports seats:N and clutter:true.",
-				List.of("round_wooden_table", "round_table", "tavern_table", "circular_table")));
+				"Round wooden table; supports finish (OAK/MAHOGANY/SPRUCE...), variant, seats:N and clutter:true.",
+				List.of("round_wooden_table", "round_table", "tavern_table", "circular_table"),
+				List.of("RUSTIC", "ORNATE", "FEAST", "BROKEN")));
 		add(map, new PropSpec("chair", "interior", 2.0, 2.0, false, true, 0, 0,
-				"Wooden chair with backrest (orient with rotation_deg).",
-				List.of("wooden_chair", "armchair", "throne")));
+				"Wooden chair with backrest (orient with rotation_deg).", List.of("wooden_chair", "armchair", "throne"),
+				List.of("RUSTIC", "CUSHIONED", "THRONE")));
 		add(map, new PropSpec("stool", "interior", 1.5, 1.5, false, true, 0, 0, "Round wooden bar/tavern stool.",
 				List.of("wooden_stool", "bar_stool", "barstool")));
 		add(map, new PropSpec("bench", "interior", 5.0, 1.5, false, false, 0, 0, "Long wooden bench or pew.",
 				List.of("wooden_bench", "pew")));
 		add(map, new PropSpec("bar_counter", "interior", 10.0, 3.0, false, false, 0, 0,
-				"Heavy timber tavern bar or shop counter.", List.of("bar", "counter", "tavern_bar", "shop_counter")));
+				"Heavy timber tavern bar or shop counter serving ale, mead and drinks.",
+				List.of("bar", "counter", "tavern_bar", "shop_counter"), List.of("RUSTIC", "ORNATE")));
 		add(map, new PropSpec("hearth", "interior", 6.0, 3.0, false, false, 18.0, 0xffff9e44,
 				"Stone hearth/fireplace with glowing fire and warm ambient pool.",
-				List.of("fireplace", "stone_hearth", "forge_hearth")));
+				List.of("fireplace", "stone_hearth", "forge_hearth", "cooking_hearth", "kitchen_hearth", "stove"),
+				List.of("STONE", "COOKING", "ORNATE", "FORGE")));
 		add(map, new PropSpec("bed", "interior", 3.5, 6.5, false, false, 0, 0,
-				"Wooden bed with pillow and tinted blanket.", List.of("cot", "bunk", "double_bed")));
+				"Wooden bed with pillow and tinted blanket (COT for bunkrooms, CANOPY/DOUBLE for luxury suites).",
+				List.of("cot", "bunk", "double_bed", "canopy_bed"), List.of("COT", "SINGLE", "DOUBLE", "CANOPY")));
+		add(map, new PropSpec("desk", "interior", 4.5, 2.5, false, false, 0, 0,
+				"Writing desk with open ledger, parchment and inkwell (innkeeper office or study).",
+				List.of("writing_desk", "writing_table", "study_desk")));
+		add(map, new PropSpec("wardrobe", "interior", 4.0, 2.0, false, false, 0, 0,
+				"Timber bedroom wardrobe or storage cupboard with paneled doors.",
+				List.of("armoire", "cupboard", "dresser")));
+		add(map, new PropSpec("washstand", "interior", 2.5, 1.8, false, true, 0, 0,
+				"Guestroom timber stand with ceramic water pitcher and basin.",
+				List.of("washbasin", "wash_basin", "basin_stand")));
 		add(map, new PropSpec("bookshelf", "interior", 5.0, 1.5, false, false, 0, 0,
-				"Timber shelf lined with colored books.", List.of("bookcase", "shelf", "shelves", "cabinet")));
+				"Timber shelf lined with books, scrolls or apothecary jars.",
+				List.of("bookcase", "shelf", "shelves", "cabinet", "apothecary_shelf"),
+				List.of("FULL", "SPARSE", "SCROLLS", "APOTHECARY")));
+		add(map, new PropSpec("chandelier", "interior", 4.0, 4.0, false, true, 20.0, 0xffffc25e,
+				"Overhead wrought-iron or brass candle wheel casting broad warm hall light.",
+				List.of("candle_wheel", "hanging_chandelier")));
+		add(map, new PropSpec("stage", "interior", 10.0, 6.0, true, true, 0, 0,
+				"Raised timber bard/musician performance platform with front step.",
+				List.of("bard_stage", "platform", "dais_wood")));
+		add(map, new PropSpec("window", "interior", 4.0, 1.0, false, true, 0, 0,
+				"Wall-mounted glazed casement window with sill and shutters.",
+				List.of("casement", "shuttered_window", "wall_window")));
+		add(map, new PropSpec("trapdoor", "interior", 3.5, 3.5, true, true, 0, 0,
+				"Floor-mounted plank cellar hatch with iron strap hinges and pull ring.",
+				List.of("cellar_hatch", "floor_hatch", "hatch")));
+		add(map, new PropSpec("stairs_spiral", "interior", 5.0, 5.0, true, false, 0, 0,
+				"Compact circular stone or timber spiral staircase around a central newel post.",
+				List.of("spiral_stairs", "spiral_staircase")));
+		add(map, new PropSpec("chimney_flue", "interior", 2.5, 2.5, false, false, 0, 0,
+				"Masonry chimney stack pier carrying a lower-floor hearth flue up through an upper story.",
+				List.of("chimney", "chimney_stack", "flue", "masonry_flue")));
+		add(map, new PropSpec("privy", "interior", 3.5, 2.0, false, false, 0, 0,
+				"Scrubbed timber privy bench with wooden seat lid and lime bucket.",
+				List.of("privy_bench", "outhouse_seat", "latrine", "garderobe")));
 		add(map, new PropSpec("rug", "interior", 8.0, 5.0, true, true, 0, 0,
-				"Woven floor rug with patterned border and fringe.", List.of("carpet", "woven_rug", "floor_rug")));
+				"Woven floor rug or bearskin/wolfskin hearth pelt.",
+				List.of("carpet", "woven_rug", "floor_rug", "bearskin_rug", "fur_rug"),
+				List.of("WOVEN", "ORNATE", "FUR", "TATTERED")));
 		add(map, new PropSpec("crate", "interior", 3.0, 3.0, false, false, 0, 0, "Cross-braced wooden cargo crate.",
 				List.of("wooden_crate", "box", "supply_crate")));
-		add(map, new PropSpec("barrel", "interior", 2.5, 2.5, false, false, 0, 0, "Iron-hooped oak barrel/cask.",
-				List.of("cask", "keg", "wooden_barrel")));
+		add(map, new PropSpec("barrel", "interior", 2.5, 2.5, false, false, 0, 0, "Iron-hooped oak ale/mead cask.",
+				List.of("cask", "keg", "wooden_barrel", "ale_cask", "mead_cask")));
 		add(map, new PropSpec("chest", "interior", 3.0, 2.0, false, false, 0, 0,
-				"Iron-banded treasure chest (shows OPEN/LOCKED/DESTROYED state).",
-				List.of("treasure_chest", "strongbox", "coffer", "wooden_chest")));
+				"Iron-banded chest or strongbox (shows OPEN/LOCKED/DESTROYED state).",
+				List.of("treasure_chest", "strongbox", "coffer", "wooden_chest", "trunk"),
+				List.of("WOODEN", "ORNATE", "STRONGBOX")));
 
 		add(map, new PropSpec("pillar_round", "dungeon", 3.0, 3.0, false, false, 0, 0,
 				"Carved cylindrical stone column with drop shadow.", List.of("column", "round_pillar", "pillar")));
 		add(map, new PropSpec("pillar_square", "dungeon", 3.0, 3.0, false, false, 0, 0,
 				"Hewn square stone pillar with chamfered bevels.", List.of("square_pillar", "stone_pillar")));
 		add(map, new PropSpec("altar", "dungeon", 6.0, 3.0, false, false, 0, 0,
-				"Stepped stone altar with draped cloth.", List.of("shrine", "stone_altar")));
+				"Stepped stone altar with draped cloth or inscribed sigils.",
+				List.of("shrine", "stone_altar", "arcane_altar", "blood_altar"),
+				List.of("STONE", "ARCANE", "BLOOD", "SHATTERED")));
 		add(map, new PropSpec("brazier", "dungeon", 2.5, 2.5, false, false, 16.0, 0xffff9638,
 				"Iron fire brazier with embers and warm glow.", List.of("fire_brazier", "iron_brazier")));
 		add(map, new PropSpec("torch_sconce", "dungeon", 1.2, 1.2, false, true, 14.0, 0xffffa648,
@@ -385,7 +787,7 @@ public final class MapPropCatalog {
 		add(map, new PropSpec("statue", "dungeon", 3.5, 3.5, false, false, 0, 0,
 				"Carved stone statue on a square plinth.", List.of("stone_statue", "idol")));
 		add(map, new PropSpec("fountain", "dungeon", 6.0, 6.0, false, false, 0, 0,
-				"Circular stone water fountain with central tier.", List.of("stone_fountain", "well", "water_basin")));
+				"Circular stone water fountain with central tier.", List.of("stone_fountain", "water_basin")));
 		add(map, new PropSpec("sarcophagus", "dungeon", 3.5, 7.0, false, false, 0, 0,
 				"Carved stone tomb/sarcophagus lid.", List.of("tomb", "coffin")));
 		add(map, new PropSpec("rubble", "dungeon", 4.5, 4.0, true, false, 0, 0,
@@ -400,10 +802,12 @@ public final class MapPropCatalog {
 				"Cast-iron cauldron with tinted bubbling brew.", List.of("kettle", "alchemical_vat")));
 
 		add(map, new PropSpec("tree", "outdoor", 9.0, 9.0, false, false, 0, 0,
-				"Broadleaf tree canopy with dappled foliage and ground shadow.",
-				List.of("broadleaf_tree", "oak_tree", "forest_tree")));
+				"Broadleaf tree canopy (supports OAK, AUTUMN, SNOWY, WILLOW, PALM, DEAD).",
+				List.of("broadleaf_tree", "oak_tree", "forest_tree", "palm_tree", "willow_tree", "dead_tree"),
+				List.of("OAK", "AUTUMN", "SNOWY", "WILLOW", "PALM", "DEAD")));
 		add(map, new PropSpec("pine_tree", "outdoor", 7.5, 7.5, false, false, 0, 0,
-				"Layered evergreen conifer canopy with ground shadow.", List.of("pine", "evergreen", "conifer")));
+				"Layered evergreen conifer canopy (supports GREEN, SNOWY, DEAD).",
+				List.of("pine", "evergreen", "conifer", "snowy_pine"), List.of("GREEN", "SNOWY", "DEAD")));
 		add(map, new PropSpec("bush", "outdoor", 4.0, 4.0, false, true, 0, 0,
 				"Leafy undergrowth shrub with soft shadow.", List.of("shrub", "hedge", "bramble", "foliage")));
 		add(map, new PropSpec("boulder", "outdoor", 4.5, 4.0, false, false, 0, 0,
@@ -412,14 +816,31 @@ public final class MapPropCatalog {
 				"Cut tree stump showing bark and growth rings.", List.of("tree_stump", "log")));
 		add(map, new PropSpec("campfire", "outdoor", 3.5, 3.5, false, false, 18.0, 0xffff9638,
 				"Stone-ringed campfire with charred logs and warm firelight.", List.of("firepit", "bonfire")));
-		add(map, new PropSpec("tent", "outdoor", 7.0, 5.0, false, false, 0, 0, "Pitched canvas ridge tent (tintable).",
-				List.of("camp_tent", "pavilion")));
+		add(map, new PropSpec("tent", "outdoor", 7.0, 5.0, false, false, 0, 0,
+				"Pitched canvas tent (RIDGE A-frame, PAVILION tourney tent, or LEAN_TO tarp).",
+				List.of("camp_tent", "pavilion", "lean_to"), List.of("RIDGE", "PAVILION", "LEAN_TO")));
 		add(map, new PropSpec("wagon", "outdoor", 10.0, 5.0, false, false, 0, 0,
-				"Wooden supply wagon/cart with spoked wheels and shafts.",
-				List.of("cart", "carriage", "covered_wagon")));
+				"Wooden supply wagon/cart (OPEN bed, COVERED canvas hoops, or BROKEN wreck).",
+				List.of("cart", "carriage", "covered_wagon"), List.of("OPEN", "COVERED", "BROKEN")));
+		add(map, new PropSpec("well", "outdoor", 4.5, 4.5, false, false, 0, 0,
+				"Stone courtyard well with timber roof-beam windlass and bucket.",
+				List.of("stone_well", "courtyard_well", "water_well")));
+		add(map, new PropSpec("trough", "outdoor", 5.5, 2.0, false, false, 0, 0,
+				"Water-filled timber or stone horse watering trough.", List.of("water_trough", "horse_trough")));
+		add(map, new PropSpec("hay_bale", "outdoor", 4.0, 3.0, false, false, 0, 0,
+				"Bundled golden hay bale or straw pile for stables and barns.",
+				List.of("hay", "straw_bale", "haystack")));
+		add(map, new PropSpec("stable_stall", "outdoor", 8.0, 6.0, false, false, 0, 0,
+				"Timber horse stall partition with straw bedding and feed manger.",
+				List.of("horse_stall", "stall", "manger")));
+		add(map, new PropSpec("woodpile", "outdoor", 5.0, 2.2, false, true, 0, 0,
+				"Stacked split firewood logs beside a hearth or kitchen door.", List.of("firewood", "log_stack")));
+		add(map, new PropSpec("rowboat", "outdoor", 11.0, 4.5, false, false, 0, 0,
+				"Clinker-built wooden skiff or rowboat with thwarts and oars.", List.of("boat", "skiff", "dinghy")));
 
 		add(map, new PropSpec("carpet_runner", "ground_detail", 10.0, 3.5, true, true, 0, 0,
-				"Long woven hall runner with gold edge trim.", List.of("runner", "hall_runner")));
+				"Long woven hall runner with gold edge trim.", List.of("runner", "hall_runner"),
+				List.of("WOVEN", "ORNATE", "TATTERED")));
 		add(map, new PropSpec("puddle", "ground_detail", 4.0, 3.0, true, true, 0, 0,
 				"Irregular reflective ground puddle.", List.of("water_puddle", "spill")));
 		add(map, new PropSpec("cracks", "ground_detail", 4.0, 4.0, true, true, 0, 0,
@@ -455,6 +876,8 @@ public final class MapPropCatalog {
 		map.put("TORCH", new LightPreset("TORCH", 16.0, 0xffffa648, 0.72, "Warm flickering torchlight."));
 		map.put("BRAZIER", new LightPreset("BRAZIER", 18.0, 0xffff9238, 0.78, "Deep orange-amber coal glow."));
 		map.put("HEARTH", new LightPreset("HEARTH", 22.0, 0xffff9d42, 0.80, "Broad cozy tavern fireplace warmth."));
+		map.put("CHANDELIER",
+				new LightPreset("CHANDELIER", 20.0, 0xffffc25e, 0.76, "Overhead hall chandelier candlelight."));
 		map.put("CAMPFIRE", new LightPreset("CAMPFIRE", 20.0, 0xffff9236, 0.80, "Outdoor warm orange firelight."));
 		map.put("LANTERN", new LightPreset("LANTERN", 14.0, 0xffffcf70, 0.65, "Steady golden brass-lantern pool."));
 		map.put("CANDLE", new LightPreset("CANDLE", 7.0, 0xffffd88a, 0.50, "Soft intimate candlelight."));

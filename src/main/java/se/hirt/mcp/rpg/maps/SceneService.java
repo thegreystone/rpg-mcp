@@ -950,6 +950,38 @@ public final class SceneService {
 		return Map.of("from_ft", feet(wall.a()), "to_ft", feet(wall.b()));
 	}
 
+	/**
+	 * Extracts ground-level ({@code level == 0}) roof and outdoor-courtyard context for GM renders
+	 * of upper stories ({@code level >= 1}) so single-story wings show pitched roofs and yards show
+	 * dimmed ground context rather than empty void.
+	 */
+	public static Map<String, Object> lowerContext(Map<String, Object> doc, int level) {
+		if (doc == null || level < 1) {
+			return null;
+		}
+		List<Map<String, Object>> groundRooms = maps(doc.get("rooms")).stream()
+				.filter(r -> number(r, "level", 0).intValue() == 0).toList();
+		if (groundRooms.isEmpty()) {
+			return null;
+		}
+		var ctx = new LinkedHashMap<String, Object>();
+		ctx.put("rooms", groundRooms);
+		try {
+			ctx.put("walls", geometry(doc, 0).walls().stream().map(SceneService::wallView).toList());
+		} catch (IllegalArgumentException ignored) {
+			ctx.put("walls",
+					maps(doc.get("walls")).stream().filter(w -> number(w, "level", 0).intValue() == 0).toList());
+		}
+		for (String layer : List.of("doors", "terrain", "features", "roads", "rivers", "decor", "objects")) {
+			List<Map<String, Object>> items = maps(doc.get(layer)).stream()
+					.filter(item -> number(item, "level", 0).intValue() == 0).toList();
+			if (!items.isEmpty()) {
+				ctx.put(layer, items);
+			}
+		}
+		return ctx;
+	}
+
 	private static Segment clip(Segment line, Bounds b) {
 		double dx = line.b().x() - line.a().x(), dy = line.b().y() - line.a().y(), lo = 0, hi = 1;
 		double[] p = {-dx, dx, -dy, dy}, q = {line.a().x() - b.minX(), b.maxX() - line.a().x(), line.a().y() - b.minY(),
@@ -1020,8 +1052,15 @@ public final class SceneService {
 			out = new LinkedHashMap<>(doc);
 			out.put("rooms",
 					maps(doc.get("rooms")).stream().filter(r -> number(r, "level", 0).intValue() == level).toList());
-			if (!"REGION".equals(s.str("kind")))
+			if (!"REGION".equals(s.str("kind"))) {
 				out.put("walls", geometry(doc, level).walls().stream().map(SceneService::wallView).toList());
+				if (level >= 1 && !"DUNGEON".equalsIgnoreCase(s.str("kind"))) {
+					Map<String, Object> lower = lowerContext(doc, level);
+					if (lower != null) {
+						out.put("lower_context", lower);
+					}
+				}
+			}
 		} else {
 			Map<String, Object> knowledge = tx
 					.queryOne("SELECT * FROM map_observation WHERE scene_id=? AND observer_key='party'", s.id())

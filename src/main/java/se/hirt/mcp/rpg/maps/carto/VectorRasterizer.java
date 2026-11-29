@@ -31,6 +31,7 @@ package se.hirt.mcp.rpg.maps.carto;
 import se.hirt.mcp.rpg.maps.PngCodec.Raster;
 import se.hirt.mcp.rpg.maps.carto.CartoFont.Face;
 import se.hirt.mcp.rpg.maps.carto.CartoFont.Glyph;
+import se.hirt.mcp.rpg.maps.carto.DrawingList.ClipGroup;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.ElementGroup;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Fill;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.GlyphRun;
@@ -40,6 +41,7 @@ import se.hirt.mcp.rpg.maps.carto.DrawingList.Primitive;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Stamp;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.Stroke;
 import se.hirt.mcp.rpg.maps.carto.DrawingList.SymbolDef;
+import se.hirt.mcp.rpg.maps.carto.DrawingList.TextureFill;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -78,13 +80,21 @@ public final class VectorRasterizer {
 		double scale = longSidePx / longRef;
 		int w = Math.max(1, (int) Math.round(list.width() * scale));
 		int h = Math.max(1, (int) Math.round(list.height() * scale));
-		Canvas canvas = new Canvas(w, h, scale);
+		return rasterizeExact(list, font, w, h, scale);
+	}
+
+	/**
+	 * Renders {@code list} into an exact {@code width x height} pixel buffer using uniform
+	 * reference coordinate multiplier {@code scale}.
+	 */
+	public static Raster rasterizeExact(DrawingList list, CartoFont font, int width, int height, double scale) {
+		Canvas canvas = new Canvas(Math.max(1, width), Math.max(1, height), scale);
 		for (ElementGroup g : list.groups()) {
 			for (Primitive p : g.primitives()) {
 				canvas.draw(p, list, font);
 			}
 		}
-		return new Raster(w, h, canvas.pixels);
+		return new Raster(canvas.width, canvas.height, canvas.pixels);
 	}
 
 	private static final class Canvas {
@@ -93,6 +103,7 @@ public final class VectorRasterizer {
 		final double scale;
 		final int[] pixels;
 		final byte[] rowCov;
+		List<double[]> activeClipPx;
 
 		// Scratch arrays for scanline intersections, grown on demand.
 		double[] hitX = new double[64];
@@ -149,6 +160,26 @@ public final class VectorRasterizer {
 				}
 			} else if (p instanceof GlyphRun run) {
 				drawGlyphRun(run, font);
+			} else if (p instanceof ClipGroup cg) {
+				List<double[]> prev = activeClipPx;
+				List<double[]> scaled = new ArrayList<>(cg.clipRects().size());
+				for (double[] r : cg.clipRects()) {
+					scaled.add(new double[] {r[0] * scale, r[1] * scale, r[2] * scale, r[3] * scale});
+				}
+				activeClipPx = scaled;
+				try {
+					for (Primitive child : cg.primitives()) {
+						draw(child, list, font);
+					}
+				} finally {
+					activeClipPx = prev;
+				}
+			} else if (p instanceof TextureFill tf) {
+				if (tf.path().isEmpty() || tf.tile() == null || tf.repeatRefPx() <= 0.0) {
+					return;
+				}
+				List<double[]> rings = flattenPath(tf.path(), scale, true);
+				fillRingsTextured(rings, tf);
 			}
 		}
 
@@ -358,6 +389,9 @@ public final class VectorRasterizer {
 							continue;
 						}
 						rowCov[px] = 0;
+						if (activeClipPx != null && !insideClip(px, py)) {
+							continue;
+						}
 						double alpha = (cov * (1.0 / (SUBPIXELS * SUBPIXELS))) * opacity;
 						if (alpha >= 0.9999) {
 							pixels[rowOffset + px] = 0xFF000000 | (srcR << 16) | (srcG << 8) | srcB;
@@ -366,6 +400,189 @@ public final class VectorRasterizer {
 							int dstR = (dst >>> 16) & 0xFF;
 							int dstG = (dst >>> 8) & 0xFF;
 							int dstB = dst & 0xFF;
+							double inv = 1.0 - alpha;
+							int r = (int) Math.round(srcR * alpha + dstR * inv);
+							int g = (int) Math.round(srcG * alpha + dstG * inv);
+							int b = (int) Math.round(srcB * alpha + dstB * inv);
+							pixels[rowOffset + px] = 0xFF000000 | (r << 16) | (g << 8) | b;
+						}
+					}
+				}
+			}
+		}
+
+		private boolean insideClip(int px, int py) {
+			double cx = px + 0.5;
+			double cy = py + 0.5;
+			for (double[] r : activeClipPx) {
+				if (cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private void fillRingsTextured(List<double[]> rings, TextureFill tf) {
+			if (rings.isEmpty()) {
+				return;
+			}
+			int edgeCap = 0;
+			for (double[] ring : rings) {
+				edgeCap += ring.length / 2;
+			}
+			if (edgeCap == 0) {
+				return;
+			}
+			double[] ey0 = new double[edgeCap];
+			double[] ey1 = new double[edgeCap];
+			double[] ex0 = new double[edgeCap];
+			double[] einvSlope = new double[edgeCap];
+			byte[] edir = new byte[edgeCap];
+			int edgeCount = 0;
+
+			double minY = Double.POSITIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
+			double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+			for (double[] ring : rings) {
+				int n = ring.length / 2;
+				if (n < 3) {
+					continue;
+				}
+				for (int i = 0; i < n; i++) {
+					int j = (i + 1) % n;
+					double x0 = ring[i * 2], y0 = ring[i * 2 + 1];
+					double x1 = ring[j * 2], y1 = ring[j * 2 + 1];
+					if (y0 == y1) {
+						continue;
+					}
+					byte dir = y0 < y1 ? (byte) 1 : (byte) -1;
+					if (dir < 0) {
+						double tx = x0;
+						x0 = x1;
+						x1 = tx;
+						double ty = y0;
+						y0 = y1;
+						y1 = ty;
+					}
+					if (y1 <= 0.0 || y0 >= height) {
+						continue;
+					}
+					minY = Math.min(minY, y0);
+					maxY = Math.max(maxY, y1);
+					minX = Math.min(minX, Math.min(x0, x1));
+					maxX = Math.max(maxX, Math.max(x0, x1));
+					ey0[edgeCount] = y0;
+					ey1[edgeCount] = y1;
+					ex0[edgeCount] = x0;
+					einvSlope[edgeCount] = (x1 - x0) / (y1 - y0);
+					edir[edgeCount] = dir;
+					edgeCount++;
+				}
+			}
+			if (edgeCount == 0 || maxX <= 0.0 || minX >= width) {
+				return;
+			}
+			Raster tile = tf.tile();
+			int tw = tile.width(), th = tile.height();
+			int[] tpx = tile.pixels();
+			double factorX = tw / (tf.repeatRefPx() * scale);
+			double factorY = th / (tf.repeatRefPx() * scale);
+			double orgX = tf.originX() * scale;
+			double orgY = tf.originY() * scale;
+
+			int pyStart = Math.max(0, (int) Math.floor(minY));
+			int pyEnd = Math.min(height - 1, (int) Math.ceil(maxY));
+			int pxLo = Math.max(0, (int) Math.floor(minX));
+			int pxHi = Math.min(width - 1, (int) Math.ceil(maxX));
+
+			for (int py = pyStart; py <= pyEnd; py++) {
+				int touchedLo = width, touchedHi = -1;
+				for (int sy = 0; sy < SUBPIXELS; sy++) {
+					double y = py + (sy + 0.5) * (1.0 / SUBPIXELS);
+					int hits = 0;
+					for (int e = 0; e < edgeCount; e++) {
+						if (y >= ey0[e] && y < ey1[e]) {
+							if (hits == hitX.length) {
+								hitX = Arrays.copyOf(hitX, hitX.length * 2);
+								hitDir = Arrays.copyOf(hitDir, hitDir.length * 2);
+							}
+							double x = ex0[e] + (y - ey0[e]) * einvSlope[e];
+							int k = hits;
+							while (k > 0 && hitX[k - 1] > x) {
+								hitX[k] = hitX[k - 1];
+								hitDir[k] = hitDir[k - 1];
+								k--;
+							}
+							hitX[k] = x;
+							hitDir[k] = edir[e];
+							hits++;
+						}
+					}
+					if (hits < 2) {
+						continue;
+					}
+					int winding = 0;
+					boolean inside = false;
+					double spanStart = 0.0;
+					for (int h = 0; h < hits; h++) {
+						winding += hitDir[h];
+						boolean nowInside = tf.evenOdd() ? (winding & 1) != 0 : winding != 0;
+						if (!inside && nowInside) {
+							spanStart = hitX[h];
+							inside = true;
+						} else if (inside && !nowInside) {
+							double spanEnd = hitX[h];
+							if (spanEnd > 0.0 && spanStart < width && spanEnd > spanStart) {
+								int sx0 = Math.max(0, (int) Math.ceil(spanStart * SUBPIXELS - 0.5));
+								int sx1 = Math.min(width * SUBPIXELS - 1, (int) Math.floor(spanEnd * SUBPIXELS - 0.5));
+								if (sx0 <= sx1) {
+									int p0 = sx0 >>> 2, p1 = sx1 >>> 2;
+									if (p0 < touchedLo) {
+										touchedLo = p0;
+									}
+									if (p1 > touchedHi) {
+										touchedHi = p1;
+									}
+									if (p0 == p1) {
+										rowCov[p0] += (byte) (sx1 - sx0 + 1);
+									} else {
+										rowCov[p0] += (byte) (SUBPIXELS - (sx0 & 3));
+										for (int px = p0 + 1; px < p1; px++) {
+											rowCov[px] += SUBPIXELS;
+										}
+										rowCov[p1] += (byte) ((sx1 & 3) + 1);
+									}
+								}
+							}
+							inside = false;
+						}
+					}
+				}
+				if (touchedLo <= touchedHi) {
+					int lo = Math.max(pxLo, touchedLo);
+					int hi = Math.min(pxHi, touchedHi);
+					int rowOffset = py * width;
+					int ty = Math.floorMod((int) Math.floor((py - orgY) * factorY), th);
+					for (int px = lo; px <= hi; px++) {
+						int cov = rowCov[px] & 0xFF;
+						if (cov == 0) {
+							continue;
+						}
+						rowCov[px] = 0;
+						if (activeClipPx != null && !insideClip(px, py)) {
+							continue;
+						}
+						int tx = Math.floorMod((int) Math.floor((px - orgX) * factorX), tw);
+						int sample = tpx[ty * tw + tx];
+						double sampleA = ((sample >>> 24) & 0xFF) / 255.0;
+						double alpha = (cov * (1.0 / (SUBPIXELS * SUBPIXELS))) * sampleA;
+						int srcR = (sample >>> 16) & 0xFF;
+						int srcG = (sample >>> 8) & 0xFF;
+						int srcB = sample & 0xFF;
+						if (alpha >= 0.9999) {
+							pixels[rowOffset + px] = 0xFF000000 | (srcR << 16) | (srcG << 8) | srcB;
+						} else if (alpha > 0.0) {
+							int dst = pixels[rowOffset + px];
+							int dstR = (dst >>> 16) & 0xFF, dstG = (dst >>> 8) & 0xFF, dstB = dst & 0xFF;
 							double inv = 1.0 - alpha;
 							int r = (int) Math.round(srcR * alpha + dstR * inv);
 							int g = (int) Math.round(srcG * alpha + dstG * inv);

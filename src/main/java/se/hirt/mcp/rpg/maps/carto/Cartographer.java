@@ -133,6 +133,12 @@ public final class Cartographer {
 
 	public static RenderResult render(
 		ResolvedSheet rs, String audienceRaw, ExtentFt windowFt, Integer asOfDay, CartoFont font) {
+		return render(rs, audienceRaw, windowFt, asOfDay, font, null);
+	}
+
+	public static RenderResult render(
+		ResolvedSheet rs, String audienceRaw, ExtentFt windowFt, Integer asOfDay, CartoFont font,
+		WorldTileOverview.OverviewSpec overviewSpec) {
 		String audience = CartoStyle.normalizeAudience(audienceRaw);
 		ExtentFt viewFt = windowFt != null ? windowFt : rs.extentFt;
 		CanvasTransform xf = CanvasTransform.forView(viewFt);
@@ -263,7 +269,9 @@ public final class Cartographer {
 			}
 			double[][] pts = m.rawPtsFt;
 			if ("COAST".equals(m.kind)) {
-				pts = CartoGeometry.extendCoastToEdges(pts, rs.extentFt);
+				if (overviewSpec == null) {
+					pts = CartoGeometry.extendCoastToEdges(pts, rs.extentFt);
+				}
 			} else if (m.closed && m.kindSpec != null
 					&& (m.kindSpec.kindClass() == KindClass.COVER || m.kindSpec.kindClass() == KindClass.RELIEF)) {
 				pts = bleedBoundaryEdgesPastExtent(pts, rs.extentFt);
@@ -322,7 +330,8 @@ public final class Cartographer {
 				drawnIslands.add(pts);
 			}
 		}
-		SeaGeometry drawnSea = CartoGeometry.buildSeaPolygons(rs.extentFt, drawnCoastInputs, drawnIslands);
+		SeaGeometry drawnSea = overviewSpec != null ? overviewSpec.precomputedSea()
+				: CartoGeometry.buildSeaPolygons(rs.extentFt, drawnCoastInputs, drawnIslands);
 		List<double[][]> lakePolyList = new ArrayList<>(drawnLakePolys.values());
 		List<double[][]> coldCoverPolys = new ArrayList<>();
 		for (ElementModel c : covers) {
@@ -417,21 +426,19 @@ public final class Cartographer {
 		double titleH = (subtitleText != null ? 68.0 : 50.0) + (embedScale ? 32.0 : 0.0);
 
 		List<RectBox> reservedBoxes = new ArrayList<>();
-		RectBox titleBox = !"NONE".equalsIgnoreCase(titlePos)
-				? placeCornerOrnament(titlePos, titleW, titleH, xf, placeScreenPts, drawnSea, reservedBoxes, false)
-				: null;
+		RectBox titleBox = !"NONE".equalsIgnoreCase(titlePos) ? placeCornerOrnament(titlePos, titleW, titleH, xf,
+				placeScreenPts, drawnSea, overviewSpec, reservedBoxes, false) : null;
 		if (titleBox != null) {
 			reservedBoxes.add(titleBox);
 		}
-		RectBox compassBox = !"NONE".equalsIgnoreCase(compassPos)
-				? placeCornerOrnament(compassPos, 118.0, 126.0, xf, placeScreenPts, drawnSea, reservedBoxes, true)
-				: null;
+		RectBox compassBox = !"NONE".equalsIgnoreCase(compassPos) ? placeCornerOrnament(compassPos, 118.0, 126.0, xf,
+				placeScreenPts, drawnSea, overviewSpec, reservedBoxes, true) : null;
 		if (compassBox != null) {
 			reservedBoxes.add(compassBox);
 		}
 		RectBox standaloneScaleBox = (!"NONE".equalsIgnoreCase(scaleBarPos) && !embedScale)
 				? placeCornerOrnament(scaleBarPos, scaleBarSpec.widthPx() + 44.0, 34.0, xf, placeScreenPts, drawnSea,
-						reservedBoxes, false)
+						overviewSpec, reservedBoxes, false)
 				: null;
 		if (standaloneScaleBox != null) {
 			reservedBoxes.add(standaloneScaleBox);
@@ -872,7 +879,8 @@ public final class Cartographer {
 		if (!isSiteScale) {
 			for (LatticePoint lp : CartoGeometry.lattice(viewPolyFt, ftPerPx, CartoStyle.OPEN_GRASS_SPACING_PX,
 					0x47524153L, 0.42)) {
-				if (drawnSea.isSea(lp.xFt(), lp.yFt())) {
+				if (drawnSea.isSea(lp.xFt(), lp.yFt())
+						|| (overviewSpec != null && overviewSpec.isUncharted(lp.xFt(), lp.yFt()))) {
 					continue;
 				}
 				boolean inCover = false;
@@ -994,6 +1002,22 @@ public final class Cartographer {
 		}
 		dl.group("land-base", "LAND", 0, "", landBasePrims);
 
+		// Layer 1b: Enclosed settlement/manor ground tint inside primary closed wall (drawn beneath rivers/lakes/sea)
+		if (hasSettlementElements) {
+			for (ElementModel w : walls) {
+				if (w.closed) {
+					double[][] poly = drawnGeomFt.getOrDefault(w.key, w.curveFt);
+					if (poly != null && poly.length >= 3) {
+						int interiorRgb = (rs.scale == Scale.SETTLEMENT || !districts.isEmpty())
+								? CartoStyle.TOWN_INTERIOR_FILL : CartoStyle.MANOR_INTERIOR_FILL;
+						dl.group(w.key + "-interior", "WALL_INTERIOR", w.rank, "",
+								List.of(new Fill(PathData.polyline(xf.toScreen(poly), true), interiorRgb, 1.0, false)));
+						break;
+					}
+				}
+			}
+		}
+
 		// Layer 2: Cover (FARMLAND, SALT_FLAT, HEATH, MOOR, MARSH, FOREST)
 		for (String targetKind : coverOrder) {
 			for (ElementModel m : covers) {
@@ -1070,14 +1094,16 @@ public final class Cartographer {
 		// Layer 4: Sea over land (D10) — with bay-safe outward broken waterlines + rhumb lines + waves
 		if (!drawnSea.seaPolygonsFt().isEmpty()) {
 			List<Primitive> seaPrims = new ArrayList<>();
-			PathData.Builder seaPath = PathData.builder();
 			for (double[][] seaPoly : drawnSea.seaPolygonsFt()) {
-				seaPath.append(PathData.polyline(xf.toScreen(seaPoly), true));
+				PathData.Builder seaPath = PathData.builder().append(PathData.polyline(xf.toScreen(seaPoly), true));
+				for (double[][] isl : drawnSea.islandHolesFt()) {
+					double[] ic = CartoGeometry.polygonCentroid(isl);
+					if (CartoGeometry.pointInPolygon(ic[0], ic[1], seaPoly)) {
+						seaPath.append(PathData.polyline(xf.toScreen(isl), true));
+					}
+				}
+				seaPrims.add(new Fill(seaPath.build(), CartoSymbols.SEA_BASE, 1.0, true));
 			}
-			for (double[][] isl : drawnSea.islandHolesFt()) {
-				seaPath.append(PathData.polyline(xf.toScreen(isl), true));
-			}
-			seaPrims.add(new Fill(seaPath.build(), CartoSymbols.SEA_BASE, 1.0, true));
 
 			// Faint 16-wind portolan rhumb lines if compass sits over open sea
 			if (compassBox != null) {
@@ -1155,54 +1181,7 @@ public final class Cartographer {
 			dl.group("sea", "SEA", 1, "Sea", seaPrims);
 		}
 
-		// Layer 5: Lakes (with inward broken waterlines, waves & lake-island cutouts), tapered rivers & streams
-		for (ElementModel m : lakes) {
-			double[][] pts = drawnLakePolys.get(m.key);
-			if (pts == null || pts.length < 3) {
-				continue;
-			}
-			List<double[][]> myIslands = lakeIslandsByLake.getOrDefault(m.key, List.of());
-			List<Primitive> lakePrims = new ArrayList<>();
-			PathData.Builder lakeWaterPath = PathData.builder().append(PathData.polyline(xf.toScreen(pts), true));
-			for (double[][] isl : myIslands) {
-				lakeWaterPath.append(PathData.polyline(xf.toScreen(isl), true));
-			}
-			lakePrims.add(new Fill(lakeWaterPath.build(), CartoSymbols.SEA_BASE, 0.97, !myIslands.isEmpty()));
-
-			// Stepped pale shore bands along the lake perimeter and any lake-islands
-			PathData rimScreen = PathData.polyline(xf.toScreen(pts), true);
-			for (double[] band : new double[][] {{7.5, 0.22}, {3.6, 0.42}}) {
-				lakePrims.add(new Stroke(rimScreen, CartoSymbols.SHORE_BAND, band[1], band[0]));
-				for (double[][] isl : myIslands) {
-					lakePrims.add(new Stroke(PathData.polyline(xf.toScreen(isl), true), CartoSymbols.SHORE_BAND,
-							band[1], band[0]));
-				}
-			}
-
-			// Inward concentric broken waterlines clipped strictly inside the lake & outside lake-islands
-			for (double[] wl : new double[][] {{4.5, 0.44, 13.0, 7.0}, {9.5, 0.25, 9.0, 12.0}}) {
-				double distFt = wl[0] * ftPerPx;
-				double[][] off = CartoGeometry.offsetTowardInterior(pts, distFt);
-				addLakeClippedWaterline(lakePrims, off, pts, myIslands, distFt, xf, wl[1], new double[] {wl[2], wl[3]});
-				for (double[][] isl : myIslands) {
-					double[][] islOff = offsetAwayFromPolygon(isl, distFt);
-					addLakeClippedWaterline(lakePrims, islOff, pts, myIslands, distFt, xf, wl[1] * 0.9,
-							new double[] {wl[2] * 0.75, wl[3]});
-				}
-			}
-
-			// Gentle wave ripples in open lake interiors
-			for (RankedStamp st : stampsByGroup.getOrDefault("lake-waves:" + m.key, List.of())) {
-				lakePrims.add(st.stamp());
-			}
-
-			// Crisp shoreline ink around lake & lake-islands
-			lakePrims.add(new Stroke(rimScreen, CartoSymbols.WAVE_INK, 0.96, 1.15));
-			for (double[][] isl : myIslands) {
-				lakePrims.add(new Stroke(PathData.polyline(xf.toScreen(isl), true), CartoSymbols.INK, 0.95, 1.1));
-			}
-			dl.group(m.key, m.kind, m.rank, m.displayName(), lakePrims);
-		}
+		// Layer 5: Tapered rivers & streams first, then lakes (so river mouths/outlets meet lake shores flush)
 		for (ElementModel m : streams) {
 			double[][] pts = drawnGeomFt.get(m.key);
 			if (pts == null || pts.length < 2) {
@@ -1264,6 +1243,53 @@ public final class Cartographer {
 			}
 			dl.group(m.key, m.kind, m.rank, m.displayName(), rPrims);
 		}
+		for (ElementModel m : lakes) {
+			double[][] pts = drawnLakePolys.get(m.key);
+			if (pts == null || pts.length < 3) {
+				continue;
+			}
+			List<double[][]> myIslands = lakeIslandsByLake.getOrDefault(m.key, List.of());
+			List<Primitive> lakePrims = new ArrayList<>();
+			PathData.Builder lakeWaterPath = PathData.builder().append(PathData.polyline(xf.toScreen(pts), true));
+			for (double[][] isl : myIslands) {
+				lakeWaterPath.append(PathData.polyline(xf.toScreen(isl), true));
+			}
+			lakePrims.add(new Fill(lakeWaterPath.build(), CartoSymbols.SEA_BASE, 0.97, !myIslands.isEmpty()));
+
+			// Stepped pale shore bands along the lake perimeter and any lake-islands
+			PathData rimScreen = PathData.polyline(xf.toScreen(pts), true);
+			for (double[] band : new double[][] {{7.5, 0.22}, {3.6, 0.42}}) {
+				lakePrims.add(new Stroke(rimScreen, CartoSymbols.SHORE_BAND, band[1], band[0]));
+				for (double[][] isl : myIslands) {
+					lakePrims.add(new Stroke(PathData.polyline(xf.toScreen(isl), true), CartoSymbols.SHORE_BAND,
+							band[1], band[0]));
+				}
+			}
+
+			// Inward concentric broken waterlines clipped strictly inside the lake & outside lake-islands
+			for (double[] wl : new double[][] {{4.5, 0.44, 13.0, 7.0}, {9.5, 0.25, 9.0, 12.0}}) {
+				double distFt = wl[0] * ftPerPx;
+				double[][] off = CartoGeometry.offsetTowardInterior(pts, distFt);
+				addLakeClippedWaterline(lakePrims, off, pts, myIslands, distFt, xf, wl[1], new double[] {wl[2], wl[3]});
+				for (double[][] isl : myIslands) {
+					double[][] islOff = offsetAwayFromPolygon(isl, distFt);
+					addLakeClippedWaterline(lakePrims, islOff, pts, myIslands, distFt, xf, wl[1] * 0.9,
+							new double[] {wl[2] * 0.75, wl[3]});
+				}
+			}
+
+			// Gentle wave ripples in open lake interiors
+			for (RankedStamp st : stampsByGroup.getOrDefault("lake-waves:" + m.key, List.of())) {
+				lakePrims.add(st.stamp());
+			}
+
+			// Crisp shoreline ink around lake & lake-islands
+			lakePrims.add(new Stroke(rimScreen, CartoSymbols.WAVE_INK, 0.96, 1.15));
+			for (double[][] isl : myIslands) {
+				lakePrims.add(new Stroke(PathData.polyline(xf.toScreen(isl), true), CartoSymbols.INK, 0.95, 1.1));
+			}
+			dl.group(m.key, m.kind, m.rank, m.displayName(), lakePrims);
+		}
 
 		// Layer 6: Sea lanes (dotted white)
 		for (ElementModel m : seaLanes) {
@@ -1282,50 +1308,8 @@ public final class Cartographer {
 		drawDeduplicatedWays(dl, roads, true, isSiteScale, drawnWayStretches, roughMinFt, xf);
 		drawDeduplicatedWays(dl, tracks, false, isSiteScale, drawnWayStretches, roughMinFt, xf);
 
-		for (ElementModel cr : crossings) {
-			if (cr.atFt == null) {
-				continue;
-			}
-			double sx = xf.toScreenX(cr.atFt[0]);
-			double sy = xf.toScreenY(cr.atFt[1]);
-			List<Primitive> cPrims = new ArrayList<>();
-			if ("BRIDGE".equals(cr.kind)) {
-				if (isSiteScale) {
-					double brAng = crossingAngleDeg(cr, roads, tracks, streets, xf);
-					double crossedWidthFt = 70.0;
-					if (cr.props.get("crosses") instanceof String rk) {
-						ElementModel rv = rs.byKey.get(rk);
-						if (rv != null && rv.props.get("width_ft") instanceof Number wn && wn.doubleValue() > 0.0) {
-							crossedWidthFt = wn.doubleValue() + 28.0;
-						}
-					}
-					double brLenPx = clamp(crossedWidthFt / ftPerPx, 18.0, 96.0);
-					double brWidPx = clamp(24.0 / ftPerPx, 6.2, 24.0);
-					double parapetOff = brWidPx * 0.5 + 1.0;
-					PathData deck = PathData.rect(-brLenPx * 0.5, -brWidPx * 0.5, brLenPx, brWidPx).transformed(sx, sy,
-							1.0, brAng);
-					PathData wallsP = PathData.builder().moveTo(-brLenPx * 0.54, -parapetOff)
-							.lineTo(brLenPx * 0.54, -parapetOff).moveTo(-brLenPx * 0.54, parapetOff)
-							.lineTo(brLenPx * 0.54, parapetOff).build().transformed(sx, sy, 1.0, brAng);
-					cPrims.add(new Fill(deck, CartoStyle.SITE_ROAD_FILL, 1.0, false));
-					cPrims.add(new Stroke(wallsP, CartoSymbols.INK, 1.0, clamp(2.4, 1.8, 3.6)));
-					cPrims.add(new Stroke(wallsP, CartoStyle.WALL_FILL, 1.0, clamp(1.1, 0.9, 1.8)));
-				} else {
-					PathData br = PathData.builder().moveTo(sx - 4.5, sy - 2.6).quadTo(sx, sy - 1.2, sx + 4.5, sy - 2.6)
-							.moveTo(sx - 4.5, sy + 2.6).quadTo(sx, sy + 1.2, sx + 4.5, sy + 2.6).build();
-					cPrims.add(new Stroke(br, CartoSymbols.HALO, 0.9, 2.6));
-					cPrims.add(new Stroke(br, CartoSymbols.INK, 1.0, 1.15));
-				}
-			} else if ("PASS".equals(cr.kind)) {
-				PathData ps = PathData.builder().moveTo(sx - 4.2, sy - 3.6).lineTo(sx - 1.5, sy)
-						.lineTo(sx - 4.2, sy + 3.6).moveTo(sx + 4.2, sy - 3.6).lineTo(sx + 1.5, sy)
-						.lineTo(sx + 4.2, sy + 3.6).build();
-				cPrims.add(new Stroke(ps, CartoSymbols.HALO, 0.85, 2.4));
-				cPrims.add(new Stroke(ps, CartoSymbols.INK, 1.0, 1.1));
-			} else {
-				cPrims.add(new Stamp("dot-site", sx, sy, 1.0, 0.0));
-			}
-			dl.group(cr.key, cr.kind, cr.rank, cr.displayName(), cPrims);
+		if (!(isSiteScale && hasSettlementElements)) {
+			renderCrossings(dl, rs, crossings, isSiteScale, roads, tracks, streets, xf, ftPerPx);
 		}
 
 		// Layer 7.5: Political / territorial frontiers (BORDER)
@@ -1352,6 +1336,9 @@ public final class Cartographer {
 					symbolRadiusByKey, reservedBoxes);
 			generatedHouses = slr.houses();
 			fabricCapped = slr.capped();
+			if (isSiteScale) {
+				renderCrossings(dl, rs, crossings, true, roads, tracks, streets, xf, ftPerPx);
+			}
 		}
 
 		// Layer 9: Place symbols (landmark motifs & ringed dots)
@@ -1414,8 +1401,8 @@ public final class Cartographer {
 					gardens, cemeteries, piersDocks, ships, ornaments, xf, symbolRadiusByKey);
 			if (!legendEntries.isEmpty()) {
 				double[] dims = measureLegendBox(legendEntries, font);
-				legendBox = placeCornerOrnament("AUTO", dims[0], dims[1], xf, placeScreenPts, drawnSea, reservedBoxes,
-						false);
+				legendBox = placeCornerOrnament("AUTO", dims[0], dims[1], xf, placeScreenPts, drawnSea, overviewSpec,
+						reservedBoxes, false);
 				reservedBoxes.add(legendBox);
 				ornamentBoxes.add(legendBox);
 			}
@@ -1424,6 +1411,10 @@ public final class Cartographer {
 		placeAllLabels(dl, font, xf, isSiteScale, visible, places, crossings, gates, buildings, piersDocks, ships,
 				ornaments, drawnGeomFt, symbolRadiusByKey, styleCfg.labelMode(), legendEntries, ornamentBoxes,
 				reservedBoxes, placedLabels, droppedLabels, renderFindings, missingGlyphs);
+
+		if (overviewSpec != null) {
+			renderOverviewOverlays(dl, font, xf, overviewSpec, ornamentBoxes, reservedBoxes, missingGlyphs);
+		}
 
 		if (!missingGlyphs.isEmpty()) {
 			renderFindings.add(new Finding("GLYPH_MISSING", Level.NOTE, List.of(),
@@ -1666,6 +1657,57 @@ public final class Cartographer {
 	// Phase 2 Settlement & Site Architectural Fabric Renderer (Layer 8)
 	// =========================================================================
 
+	private static void renderCrossings(
+		DrawingList.Builder dl, ResolvedSheet rs, List<ElementModel> crossings, boolean isSiteScale,
+		List<ElementModel> roads, List<ElementModel> tracks, List<ElementModel> streets, CanvasTransform xf,
+		double ftPerPx) {
+		for (ElementModel cr : crossings) {
+			if (cr.atFt == null) {
+				continue;
+			}
+			double sx = xf.toScreenX(cr.atFt[0]);
+			double sy = xf.toScreenY(cr.atFt[1]);
+			List<Primitive> cPrims = new ArrayList<>();
+			if ("BRIDGE".equals(cr.kind)) {
+				if (isSiteScale) {
+					double brAng = crossingAngleDeg(cr, roads, tracks, streets, xf);
+					double crossedWidthFt = 70.0;
+					if (cr.props.get("crosses") instanceof String rk) {
+						ElementModel rv = rs.byKey.get(rk);
+						if (rv != null && rv.props.get("width_ft") instanceof Number wn && wn.doubleValue() > 0.0) {
+							crossedWidthFt = wn.doubleValue() + 28.0;
+						}
+					}
+					double brLenPx = clamp(crossedWidthFt / ftPerPx, 18.0, 96.0);
+					double brWidPx = clamp(24.0 / ftPerPx, 6.2, 24.0);
+					double parapetOff = brWidPx * 0.5 + 1.0;
+					PathData deck = PathData.rect(-brLenPx * 0.5, -brWidPx * 0.5, brLenPx, brWidPx).transformed(sx, sy,
+							1.0, brAng);
+					PathData wallsP = PathData.builder().moveTo(-brLenPx * 0.54, -parapetOff)
+							.lineTo(brLenPx * 0.54, -parapetOff).moveTo(-brLenPx * 0.54, parapetOff)
+							.lineTo(brLenPx * 0.54, parapetOff).build().transformed(sx, sy, 1.0, brAng);
+					cPrims.add(new Fill(deck, CartoStyle.SITE_ROAD_FILL, 1.0, false));
+					cPrims.add(new Stroke(wallsP, CartoSymbols.INK, 1.0, clamp(2.4, 1.8, 3.6)));
+					cPrims.add(new Stroke(wallsP, CartoStyle.WALL_FILL, 1.0, clamp(1.1, 0.9, 1.8)));
+				} else {
+					PathData br = PathData.builder().moveTo(sx - 4.5, sy - 2.6).quadTo(sx, sy - 1.2, sx + 4.5, sy - 2.6)
+							.moveTo(sx - 4.5, sy + 2.6).quadTo(sx, sy + 1.2, sx + 4.5, sy + 2.6).build();
+					cPrims.add(new Stroke(br, CartoSymbols.HALO, 0.9, 2.6));
+					cPrims.add(new Stroke(br, CartoSymbols.INK, 1.0, 1.15));
+				}
+			} else if ("PASS".equals(cr.kind)) {
+				PathData ps = PathData.builder().moveTo(sx - 4.2, sy - 3.6).lineTo(sx - 1.5, sy)
+						.lineTo(sx - 4.2, sy + 3.6).moveTo(sx + 4.2, sy - 3.6).lineTo(sx + 1.5, sy)
+						.lineTo(sx + 4.2, sy + 3.6).build();
+				cPrims.add(new Stroke(ps, CartoSymbols.HALO, 0.85, 2.4));
+				cPrims.add(new Stroke(ps, CartoSymbols.INK, 1.0, 1.1));
+			} else {
+				cPrims.add(new Stamp("dot-site", sx, sy, 1.0, 0.0));
+			}
+			dl.group(cr.key, cr.kind, cr.rank, cr.displayName(), cPrims);
+		}
+	}
+
 	private record SettlementLayerResult(List<GeneratedHouse> houses, boolean capped) {
 	}
 
@@ -1680,25 +1722,15 @@ public final class Cartographer {
 		Map<String, double[]> symbolRadiusByKey, List<RectBox> reservedBoxes) {
 
 		double ftPerPx = xf.feetPerRefPx();
-		ElementModel primaryWall = null;
 		double[][] primaryWallPolyFt = null;
 		for (ElementModel w : walls) {
 			if (w.closed) {
 				double[][] poly = drawnGeomFt.getOrDefault(w.key, w.curveFt);
 				if (poly != null && poly.length >= 3) {
-					primaryWall = w;
 					primaryWallPolyFt = poly;
 					break;
 				}
 			}
-		}
-
-		// 8a. Enclosed settlement/manor ground tint inside primary closed wall
-		if (primaryWall != null && primaryWallPolyFt != null) {
-			int interiorRgb = (rs.scale == Scale.SETTLEMENT || !districts.isEmpty()) ? CartoStyle.TOWN_INTERIOR_FILL
-					: CartoStyle.MANOR_INTERIOR_FILL;
-			dl.group(primaryWall.key + "-interior", "WALL_INTERIOR", primaryWall.rank, "", List
-					.of(new Fill(PathData.polyline(xf.toScreen(primaryWallPolyFt), true), interiorRgb, 1.0, false)));
 		}
 
 		// 8b. FIELD, YARD, GREEN, PRECINCT, ORCHARD fills
@@ -4670,10 +4702,17 @@ public final class Cartographer {
 			}
 			if (!explicitAt && m.atFt == null) {
 				double tw = font.measureWidth(text, isWater, size, track);
+				if (maxX - minX > tw + 8.0) {
+					lx = clamp(lx, minX + tw * 0.5 + 4.0, maxX - tw * 0.5 - 4.0);
+				}
+				if (maxY - minY > size + 8.0) {
+					ly = clamp(ly, minY + size + 2.0, maxY - 4.0);
+				}
 				RectBox areaBox = labelBox(lx, ly, tw, size * 0.95, Align.CENTER);
 				if (overlapsAny(areaBox, reserved)) {
 					continue;
 				}
+				reserved.add(areaBox);
 			}
 			GlyphRun run = font.layoutHorizontal(text, isWater, false, lx, ly, size, track, Align.CENTER, rot, color,
 					CartoSymbols.HALO, 3.0, 0.9, missingGlyphs);
@@ -4838,9 +4877,128 @@ public final class Cartographer {
 	// Cartouche, Scale Bar & Ornate Celestial Compass Rose
 	// =========================================================================
 
+	private static void renderOverviewOverlays(
+		DrawingList.Builder dl, CartoFont font, CanvasTransform xf, WorldTileOverview.OverviewSpec spec,
+		List<RectBox> ornamentBoxes, List<RectBox> reservedBoxes, Set<Integer> missingOut) {
+		// 1. Uncharted Terra Incognita quadrants (masks any bleed into unmapped quadrants with aged parchment & hatch)
+		if (!spec.unchartedRectsFt().isEmpty()) {
+			List<Primitive> unchPrims = new ArrayList<>();
+			for (ExtentFt u : spec.unchartedRectsFt()) {
+				double x0 = xf.toScreenX(u.west());
+				double y0 = xf.toScreenY(u.north());
+				double x1 = xf.toScreenX(u.east());
+				double y1 = xf.toScreenY(u.south());
+				double w = x1 - x0;
+				double h = y1 - y0;
+				if (w < 2.0 || h < 2.0) {
+					continue;
+				}
+				unchPrims.add(new Fill(PathData.rect(x0, y0, w, h), 0xe1d5bb, 0.97, false));
+				// Subtle diagonal surveyor hatch lines clipped strictly to [x0..x1, y0..y1]
+				PathData.Builder hatch = PathData.builder();
+				double step = 14.0;
+				for (double d = -h; d <= w + h; d += step) {
+					double sx = x0 + d;
+					double sy = y0;
+					double ex = sx - h;
+					double ey = y1;
+					double[] cl = clipSegmentToRect(sx, sy, ex, ey, x0 + 1.5, y0 + 1.5, x1 - 1.5, y1 - 1.5);
+					if (cl != null) {
+						hatch.moveTo(cl[0], cl[1]).lineTo(cl[2], cl[3]);
+					}
+				}
+				unchPrims.add(new Stroke(hatch.build(), CartoSymbols.SUBTITLE_INK, 0.16, 0.65));
+				unchPrims.add(new Stroke(PathData.rect(x0, y0, w, h), CartoSymbols.SUBTITLE_INK, 0.48, 1.0,
+						new double[] {6.0, 4.5}));
+
+				// Place subtle italic "Uncharted Lands" caption if clear of corner ornaments
+				double cx = 0.5 * (x0 + x1);
+				double cy = 0.5 * (y0 + y1);
+				RectBox textBox = new RectBox(cx - 65.0, cy - 12.0, cx + 65.0, cy + 12.0);
+				if (w >= 130.0 && h >= 60.0 && !overlapsAny(textBox, ornamentBoxes)) {
+					unchPrims.add(font.layoutHorizontal("Uncharted Lands", true, false, cx, cy + 4.0, 12.5, 0.8,
+							Align.CENTER, 0.0, CartoSymbols.SUBTITLE_INK, 0xe1d5bb, 2.4, 0.72, missingOut));
+				}
+			}
+			if (!unchPrims.isEmpty()) {
+				dl.group("uncharted-tiles", "UNCHARTED", 0, "Uncharted Lands", unchPrims);
+			}
+		}
+
+		// 2. Subtle dashed surveyor seam lines & tile corner captions across stitched regional tiles
+		if (spec.showTileGrid() && spec.tiles().size() >= 2) {
+			List<Primitive> gridPrims = new ArrayList<>();
+			for (int i = 0; i < spec.tiles().size(); i++) {
+				WorldTileOverview.TilePlacement t = spec.tiles().get(i);
+				ExtentFt we = t.worldExtentFt();
+				double x0 = xf.toScreenX(we.west());
+				double y0 = xf.toScreenY(we.north());
+				double x1 = xf.toScreenX(we.east());
+				double y1 = xf.toScreenY(we.south());
+				gridPrims.add(new Stroke(PathData.rect(x0, y0, x1 - x0, y1 - y0), CartoSymbols.SUBTITLE_INK, 0.28, 0.85,
+						new double[] {7.0, 5.5}));
+				// Small unobtrusive tile index/title caption tucked inside first clear corner of the tile
+				String caption = t.title();
+				double capW = font.measureWidth(caption, true, 8.8, 0.3);
+				if ((x1 - x0) >= capW + 24.0 && (y1 - y0) >= 28.0) {
+					Object[][] cornerCands = {{x0 + 8.0, y0 + 14.0, Align.LEFT}, {x1 - 8.0, y0 + 14.0, Align.RIGHT},
+							{x0 + 8.0, y1 - 7.0, Align.LEFT}, {x1 - 8.0, y1 - 7.0, Align.RIGHT}};
+					for (Object[] cand : cornerCands) {
+						double cx = (double) cand[0];
+						double cy = (double) cand[1];
+						Align al = (Align) cand[2];
+						RectBox capBox = labelBox(cx, cy, capW, 9.0, al);
+						if (!overlapsAny(capBox, ornamentBoxes) && !overlapsAny(capBox, reservedBoxes)) {
+							gridPrims.add(font.layoutHorizontal(caption, true, false, cx, cy, 8.8, 0.3, al, 0.0,
+									CartoSymbols.SUBTITLE_INK, CartoSymbols.HALO, 2.0, 0.72, missingOut));
+							reservedBoxes.add(capBox);
+							break;
+						}
+					}
+				}
+			}
+			if (!gridPrims.isEmpty()) {
+				dl.group("tile-grid", "TILE_GRID", 0, "World Tiles", gridPrims);
+			}
+		}
+	}
+
+	private static double[] clipSegmentToRect(
+		double x0, double y0, double x1, double y1, double minX, double minY, double maxX, double maxY) {
+		double dx = x1 - x0, dy = y1 - y0;
+		double t0 = 0.0, t1 = 1.0;
+		double[] p = {-dx, dx, -dy, dy};
+		double[] q = {x0 - minX, maxX - x0, y0 - minY, maxY - y0};
+		for (int i = 0; i < 4; i++) {
+			if (Math.abs(p[i]) < 1e-9) {
+				if (q[i] < 0.0) {
+					return null;
+				}
+			} else {
+				double r = q[i] / p[i];
+				if (p[i] < 0.0) {
+					if (r > t1) {
+						return null;
+					}
+					if (r > t0) {
+						t0 = r;
+					}
+				} else {
+					if (r < t0) {
+						return null;
+					}
+					if (r < t1) {
+						t1 = r;
+					}
+				}
+			}
+		}
+		return t0 <= t1 ? new double[] {x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy} : null;
+	}
+
 	private static RectBox placeCornerOrnament(
 		String posSpec, double w, double h, CanvasTransform xf, List<double[]> placeScreenPts, SeaGeometry sea,
-		List<RectBox> existing, boolean preferSea) {
+		WorldTileOverview.OverviewSpec overviewSpec, List<RectBox> existing, boolean preferSea) {
 		double fr = xf.framePx() + 14.0;
 		double cw = xf.canvasWidth();
 		double ch = xf.canvasHeight();
@@ -4860,7 +5018,7 @@ public final class Cartographer {
 			return namedPositionBox(norm, w, h, fr, cw, ch);
 		}
 
-		// AUTO: score the 4 corners by place hits, overlap with existing ornaments, and land vs sea
+		// AUTO: score the 4 corners by place hits, overlap with existing ornaments, uncharted quadrants, and land vs sea
 		List<String> corners = preferSea ? List.of("BOTTOM_LEFT", "BOTTOM_RIGHT", "TOP_LEFT", "TOP_RIGHT")
 				: List.of("TOP_RIGHT", "TOP_LEFT", "BOTTOM_RIGHT", "BOTTOM_LEFT");
 		RectBox bestBox = namedPositionBox(corners.get(0), w, h, fr, cw, ch);
@@ -4876,18 +5034,23 @@ public final class Cartographer {
 					score += 500.0;
 				}
 			}
-			// Sample 9 grid points inside box for sea vs land preference
+			// Sample 9 grid points inside box for sea / uncharted vs mapped land preference
 			int landHits = 0;
+			int unchartedHits = 0;
 			for (int iy = 0; iy < 3; iy++) {
 				double sy = box.y0 + (box.y1 - box.y0) * (0.2 + 0.3 * iy);
 				for (int ix = 0; ix < 3; ix++) {
 					double sx = box.x0 + (box.x1 - box.x0) * (0.2 + 0.3 * ix);
-					if (!sea.isSea(xf.fromScreenX(sx), xf.fromScreenY(sy))) {
+					double wx = xf.fromScreenX(sx);
+					double wy = xf.fromScreenY(sy);
+					if (overviewSpec != null && overviewSpec.isUncharted(wx, wy)) {
+						unchartedHits++;
+					} else if (!sea.isSea(wx, wy)) {
 						landHits++;
 					}
 				}
 			}
-			score += landHits * (preferSea ? 18.0 : 8.0);
+			score += landHits * (preferSea ? 18.0 : 8.0) - unchartedHits * 4.0;
 			if (score < bestScore) {
 				bestScore = score;
 				bestBox = box;

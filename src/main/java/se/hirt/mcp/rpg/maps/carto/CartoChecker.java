@@ -309,13 +309,19 @@ public final class CartoChecker {
 			}
 		}
 
-		// Pass 2: resolve lines and areas in canonical feet
+		// Pass 2a: resolve area & path elements first so BUILDING/SQUARE/PIER/DOCK shapes are ready for VIA nodes
 		double snapTolFt = Math.max(5280.0 * 1.5, Math.max(extentFt.width(), extentFt.height()) * 0.025);
 		for (ElementModel m : byKey.values()) {
-			if (m.form == GeometryForm.AT) {
+			if (m.form == GeometryForm.AT || m.form == GeometryForm.VIA || m.form == GeometryForm.PASSES) {
 				continue;
 			}
 			resolveNonPoint(m, byKey, snapsByLine, coastalPoints, snapTolFt, splineTolFt);
+		}
+		// Pass 2b: resolve VIA and PASSES ways/rivers referencing point or area nodes
+		for (ElementModel m : byKey.values()) {
+			if (m.form == GeometryForm.VIA || m.form == GeometryForm.PASSES) {
+				resolveNonPoint(m, byKey, snapsByLine, coastalPoints, snapTolFt, splineTolFt);
+			}
 		}
 
 		// Pass 3: build SeaGeometry from COAST + ISLAND elements
@@ -430,9 +436,9 @@ public final class CartoChecker {
 				for (Object item : list) {
 					if (item instanceof String k) {
 						nodes.add(k);
-						ElementModel target = byKey.get(k);
-						if (target != null && target.atFt != null) {
-							pts.add(new double[] {target.atFt[0], target.atFt[1]});
+						double[] anchor = nodeAnchorFt(byKey.get(k));
+						if (anchor != null) {
+							pts.add(anchor);
 						}
 					} else {
 						double[] pt = readPt(item);
@@ -457,18 +463,18 @@ public final class CartoChecker {
 				for (Object item : list) {
 					if (item instanceof String k) {
 						nodes.add(k);
-						ElementModel target = byKey.get(k);
-						if (target != null && target.atFt != null) {
-							pts.add(new double[] {target.atFt[0], target.atFt[1]});
+						double[] anchor = nodeAnchorFt(byKey.get(k));
+						if (anchor != null) {
+							pts.add(anchor);
 						}
 					}
 				}
 			}
 			Object mouthObj = m.geomFt.get("mouth");
 			if (mouthObj instanceof String mk) {
-				ElementModel target = byKey.get(mk);
-				if (target != null && target.atFt != null) {
-					pts.add(new double[] {target.atFt[0], target.atFt[1]});
+				double[] anchor = nodeAnchorFt(byKey.get(mk));
+				if (anchor != null) {
+					pts.add(anchor);
 				}
 			} else {
 				double[] mPt = readPt(mouthObj);
@@ -509,14 +515,46 @@ public final class CartoChecker {
 		}
 	}
 
+	private static double[] nodeAnchorFt(ElementModel target) {
+		if (target == null) {
+			return null;
+		}
+		if (target.atFt != null) {
+			return new double[] {target.atFt[0], target.atFt[1]};
+		}
+		if (target.partsFt != null && !target.partsFt.isEmpty()) {
+			double sx = 0.0;
+			double sy = 0.0;
+			int n = 0;
+			for (double[][] part : target.partsFt) {
+				if (part != null && part.length >= 3) {
+					double[] c = CartoGeometry.polygonCentroid(part);
+					sx += c[0];
+					sy += c[1];
+					n++;
+				}
+			}
+			if (n > 0) {
+				return new double[] {sx / n, sy / n};
+			}
+		}
+		if (target.curveFt != null && target.curveFt.length >= 3) {
+			return CartoGeometry.polygonCentroid(target.curveFt);
+		}
+		if (target.curveFt != null && target.curveFt.length == 2) {
+			return CartoGeometry.pointAtFraction(target.curveFt, 0.5);
+		}
+		return null;
+	}
+
 	private static double[] resolveLandHas(ElementModel coast, Map<String, ElementModel> byKey, ExtentFt ext) {
 		if (coast.props.get("land_has_ft") instanceof List<?> pt) {
 			return readPt(pt);
 		}
 		if (coast.props.get("land_has") instanceof String key) {
-			ElementModel target = byKey.get(key);
-			if (target != null && target.atFt != null) {
-				return target.atFt;
+			double[] anchor = nodeAnchorFt(byKey.get(key));
+			if (anchor != null) {
+				return anchor;
 			}
 		}
 		return new double[] {0.5 * (ext.west() + ext.east()), 0.5 * (ext.south() + ext.north())};
@@ -1220,8 +1258,11 @@ public final class CartoChecker {
 
 	private static boolean hasNearbyPlaceOnRiver(double x, double y, ResolvedSheet rs, double tolFt) {
 		for (ElementModel m : rs.byKey.values()) {
-			if (m.atFt != null && ("CITY".equals(m.kind) || "TOWN".equals(m.kind))
-					&& StrictMath.hypot(m.atFt[0] - x, m.atFt[1] - y) <= tolFt * 0.6) {
+			if (m.atFt == null || (!"CITY".equals(m.kind) && !"TOWN".equals(m.kind))) {
+				continue;
+			}
+			double r = "CITY".equals(m.kind) ? tolFt * 1.1 : tolFt * 0.75;
+			if (StrictMath.hypot(m.atFt[0] - x, m.atFt[1] - y) <= r) {
 				return true; // towns/cities astride a river imply a town bridge
 			}
 		}
@@ -1870,7 +1911,8 @@ public final class CartoChecker {
 			if (!exteriorOk) {
 				for (ElementModel pd : piersDocks) {
 					for (double[][] poly : buildingPolys(pd)) {
-						if (CartoGeometry.distanceToPolyline(gx, gy, poly, true) <= 28.0) {
+						if (CartoGeometry.pointInPolygon(gx, gy, poly)
+								|| CartoGeometry.distanceToPolyline(gx, gy, poly, true) <= 45.0) {
 							exteriorOk = true;
 							break;
 						}
