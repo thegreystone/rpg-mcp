@@ -8,6 +8,15 @@ on:
 permissions:
   contents: write
 
+env:
+  # Lower concurrent HTTP connections and extend exponential backoff so cold caches survive 429 throttling.
+  MAVEN_OPTS: >-
+    -Daether.connector.basic.threads=2
+    -Daether.connector.http.retryHandler.count=8
+    -Daether.connector.http.retryHandler.interval=5000
+    -Daether.transport.http.retryHandler.count=8
+    -Daether.transport.http.retryHandler.interval=5000
+
 jobs:
   # ── Uber-jar (platform-independent) ──────────────────────────────────
   uber-jar:
@@ -20,13 +29,32 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: maven
+
+      - name: Configure Maven settings
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      # Restore before `versions:set` mutates pom.xml so the tag build hits master's exact cache key
+      # and `versions-maven-plugin` itself runs against the warm repository.
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+            !~/.m2/repository/**/resolver-status.properties
+            !~/.m2/repository/**/_remote.repositories
+          key: ${{ runner.os }}-${{ runner.arch }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-maven-
+            ${{ runner.os }}-maven-
 
       - name: Set version from tag
-        run: mvn -B versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
+        run: mvn -B -ntp versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
 
       - name: Build uber-jar
-        run: mvn -B package
+        run: mvn -B -ntp package
 
       - name: Upload artifact
         uses: actions/upload-artifact@v5
@@ -72,17 +100,36 @@ jobs:
           distribution: 'graalvm'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Configure Maven settings
+        shell: bash
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+            !~/.m2/repository/**/resolver-status.properties
+            !~/.m2/repository/**/_remote.repositories
+          key: ${{ runner.os }}-${{ runner.arch }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-maven-
+            ${{ runner.os }}-maven-
+
       - name: Set version from tag (Unix)
         if: runner.os != 'Windows'
-        run: mvn -B versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
+        run: mvn -B -ntp versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
 
       - name: Set version from tag (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: mvn -B versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
+        run: mvn -B -ntp versions:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
 
       - name: Build native image
-        run: mvn -B package -Dnative -DskipTests
+        run: mvn -B -ntp package -Dnative -DskipTests
 
       - name: Import signing certificate (macOS)
         if: runner.os == 'macOS'
@@ -124,14 +171,14 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          mvn -B test-compile failsafe:integration-test failsafe:verify -Dnative.image.path=target/rpg-mcp-server-${VERSION}-runner
+          mvn -B -ntp test-compile failsafe:integration-test failsafe:verify -Dnative.image.path=target/rpg-mcp-server-${VERSION}-runner
 
       - name: Sanity test native binary (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          mvn -B test-compile failsafe:integration-test failsafe:verify -Dnative.image.path=target/rpg-mcp-server-${VERSION}-runner.exe
+          mvn -B -ntp test-compile failsafe:integration-test failsafe:verify -Dnative.image.path=target/rpg-mcp-server-${VERSION}-runner.exe
 
       - name: Rename binary (Unix)
         if: runner.os != 'Windows'

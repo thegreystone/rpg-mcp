@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: [ main, master ]
 
+env:
+  # Lower concurrent HTTP connections and extend exponential backoff so cold caches survive 429 throttling.
+  MAVEN_OPTS: >-
+    -Daether.connector.basic.threads=2
+    -Daether.connector.http.retryHandler.count=8
+    -Daether.connector.http.retryHandler.interval=5000
+    -Daether.transport.http.retryHandler.count=8
+    -Daether.transport.http.retryHandler.interval=5000
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,10 +27,29 @@ jobs:
         with:
           java-version: '25'
           distribution: 'temurin'
-          cache: maven
+
+      - name: Configure Maven settings
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      # Explicit cache with restore-keys so version bumps in pom.xml reuse the previous repository cache
+      # instead of starting from an empty ~/.m2/repository (which setup-java's exact-match cache does).
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+            !~/.m2/repository/**/resolver-status.properties
+            !~/.m2/repository/**/_remote.repositories
+          key: ${{ runner.os }}-${{ runner.arch }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-maven-
+            ${{ runner.os }}-maven-
 
       - name: Build and test
-        run: mvn -B package
+        run: mvn -B -ntp package
 
       - name: Upload uber-jar
         uses: actions/upload-artifact@v5
