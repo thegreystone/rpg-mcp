@@ -345,6 +345,38 @@ what a capped flow has repaid. All three tables are rewindable.
 **campaign.calendar_json** — the epoch `{"year", "month", "day"}` Day 1 falls on in a 365-day year; NULL means
 1 March of year 1. `game_clock.seq` remains the only ordering key; dates are derived.
 
+### 3.12 Declarative Vector World Maps (V015)
+
+All four tables carry `campaign_id`, are registered in `Tables.REWINDABLE`, and rewind cleanly on checkpoint restore
+(including `world_element_history`, which stores in-fiction temporal state).
+
+**world_sheet** — `id`, `campaign_id`, `location_id → location`, `scale CHECK (IN ('COUNTRY','LOCAL','SETTLEMENT','SITE'))`,
+`unit CHECK (IN ('MILE','YARD','FOOT','KM','METER'))`, `origin_location_id NULL → location`, `origin_name`,
+`extent_ft_json`, `title_json`, `compass`, `scale_bar`, `style_json`, `origin_latitude`, `origin_longitude`,
+`world_radius_m` (default `6371000`), `climate_json`, `source_ref NULL` (legacy idempotency anchor `map:N` /
+`preparation:N`), `status CHECK (IN ('DRAFT','LIVE'))`, `revision`. Partial unique indexes:
+`(campaign_id, location_id, scale) WHERE status='LIVE'` and `(campaign_id, source_ref) WHERE source_ref IS NOT NULL`.
+
+**world_element** — `id`, `campaign_id`, `sheet_id → world_sheet`, `element_key`, `kind`, `name`, `short_name NULL`,
+`geometry_form CHECK (IN ('AT','VIA','PATH','PASSES','OUTLINE','BLOB','RECT','PARTS'))`, `geometry_ft_json` (canonical
+sheet-relative feet; symbolic `via`/`passes` keys retained unflattened), `location_id NULL → location`,
+`connection_id NULL → location_connection`, `origin CHECK (IN ('ESTABLISHED','ASSUMED','INVENTED'))`, `sources_json`,
+`rank CHECK (BETWEEN 1 AND 5)`, `visibility CHECK (IN ('PARTY_KNOWN','GM_ONLY'))`, `population NULL CHECK (>= 0)`,
+`facts_json`, `label_json`, `properties_json`, `status CHECK (IN ('PLANNED','FOOTINGS','BUILDING','STANDING','DAMAGED','RUINED','GONE'))`,
+`since_day NULL`, `until_day NULL`, `due_day NULL`, `due_label NULL`, `character_text NULL`, `accept_json`, `revision`.
+Unique `(sheet_id, element_key)`.
+
+**world_element_history** — `id`, `campaign_id`, `sheet_id → world_sheet`, `element_key`,
+`change_kind CHECK (IN ('CREATED','STATUS','POPULATION','UPDATED','GONE'))`, `status`, `population NULL`,
+`since_day NULL`, `until_day NULL`, `due_day NULL`, `due_label NULL`, `replaces_key NULL`, `extends_key NULL`,
+`recorded_day`, `recorded_seq`, `reason NULL`. Interval-bearing rows (`CREATED`, `STATUS`, `POPULATION`, `GONE`) close
+prior open intervals (`until_day`) on transition to support `render_map(..., options: {as_of})` and
+`world_map:GET {changed_since}`. `REMOVE` deletes both `world_element` and its `world_element_history` rows.
+
+**location_fact** — `id`, `campaign_id`, `location_id → location`, `fact_type`, `target_ref` (default `''`), `fact_json`,
+`origin`, `sources_json`, `since_day` (default `0`), `until_day NULL`. Unique `(location_id, fact_type, target_ref, since_day)`.
+Stores dated location facts (bearings, side-of, coastal, population) before or across sheets.
+
 ---
 
 ## 4. Journal Undo Representation
@@ -444,6 +476,9 @@ installed_content(kind, spell_level), (kind, cr_times_8), (kind, cost_cp)
 - V014 adds nullable `encounter.record_json` and `encounter_log.narration`. Existing encounters need no
   reconstructed record. Before-images from an older schema restore absent nullable columns as NULL,
   preserving old checkpoint behavior; new records and annotations are rewindable with their log and ledger.
+- V015 adds the four rewindable vector world-map tables (`world_sheet`, `world_element`, `world_element_history`,
+  `location_fact`). No existing tables are altered, so pre-existing checkpoints stay valid; legacy `REGION` maps and
+  drafts convert idempotently on bootstrap resume or via `world_map:SHEET {from_legacy}`.
 - A schema change to a rewindable table must state its effect on stored `undo_json`: translate before-images at undo
   replay, rewrite them in a migration, or explicitly invalidate old checkpoints. Test a previous-schema checkpoint.
 - V005 compatibility copies character undo rows and maps `background` to `backstory`; an existing `backstory` wins,

@@ -133,13 +133,15 @@ class MapAuthoringTest {
 		try (Engine engine = TestCampaigns.engine(TestCampaigns.tempDb("map-atlas"))) {
 			String campaign = TestCampaigns.committedCampaign(engine);
 			engine.sessions().bootstrap(op(), campaign, null);
+			long cid = Ref.id(campaign, "campaign");
 			MapAuthoringService maps = new MapAuthoringService(engine.db(), engine.rules());
 			List<List<Integer>> river = List.of(List.of(100, 0), List.of(140, 200), List.of(90, 450),
 					List.of(120, 1000));
-			Map<String, Object> draft = maps.begin(op(), campaign, "REGION",
-					map("name", "Sarg coast", "geometry", map("bounds_ft", List.of(0, 0, 1000, 1000)), "features",
-							List.of(map("key", "river", "kind", "RIVER", "path_ft", river))));
-			Map<String, Object> published = maps.publish(op(), campaign, (String) draft.get("preparation"), null);
+			Map<String, Object> published = engine.db().mutate(
+					se.hirt.mcp.rpg.persistence.Database.Mutation.of("legacy_atlas_fixture", cid, op(), "GM", Map.of()),
+					tx -> maps.publishRegionInTx(tx, cid,
+							map("name", "Sarg coast", "geometry", map("bounds_ft", List.of(0, 0, 1000, 1000)),
+									"features", List.of(map("key", "river", "kind", "RIVER", "path_ft", river)))));
 			String atlas = (String) m(published.get("references")).get("atlas");
 			Map<String, Object> initial = maps.get(campaign, atlas + "[0,0]");
 			assertEquals(published.get("map_ref"), initial.get("map"));
@@ -175,38 +177,28 @@ class MapAuthoringTest {
 	}
 
 	@Test
-	void neighboringSheetRequiresContinuousPathsAndKeepsGeometryWhenAddingPoi() throws Exception {
+	void legacyAtlasAnnotationKeepsGeometryWhenAddingPoiAndRetiredRegionBeginRefuses() throws Exception {
 		try (Engine engine = TestCampaigns.engine(TestCampaigns.tempDb("map-neighbor"))) {
 			String campaign = TestCampaigns.committedCampaign(engine);
 			engine.sessions().bootstrap(op(), campaign, null);
+			long cid = Ref.id(campaign, "campaign");
 			MapAuthoringService maps = new MapAuthoringService(engine.db(), engine.rules());
 			List<List<Integer>> initialPath = List.of(List.of(500, 0), List.of(550, 450), List.of(500, 1000));
-			Map<String, Object> initial = maps.begin(op(), campaign, "REGION",
-					map("name", "River country", "geometry", map("bounds_ft", List.of(0, 0, 1000, 1000)), "features",
-							List.of(map("key", "river", "kind", "RIVER", "path_ft", initialPath, "width_ft", 10))));
-			Map<String, Object> published = maps.publish(op(), campaign, (String) initial.get("preparation"), null);
-			String atlas = (String) m(published.get("references")).get("atlas");
-			Map<String, Object> north = maps.begin(op(), campaign, "REGION",
-					map("name", "Northern river country", "atlas_ref", atlas, "sheet_y", 1));
-			String prep = (String) north.get("preparation");
-			assertEquals(false, north.get("ready"));
-			assertTrue(north.get("violations").toString().contains("BOUNDARY_CONTINUITY"));
-			List<List<Integer>> extended = List.of(List.of(500, 0), List.of(550, 450), List.of(500, 1000),
-					List.of(480, 1500), List.of(600, 2000));
-			north = maps.revise(op(), campaign, prep, null, map("features", List.of(map("key", "river", "kind", "RIVER",
-					"path_ft", extended, "width_ft", 10, "extend_feature", true))));
-			assertEquals(true, north.get("ready"), north.get("violations").toString());
-			Map<String, Object> saved = maps.publish(op(), campaign, prep, null);
-			String northMap = (String) saved.get("map_ref");
-			Map<String, Object> note = maps.annotate(op(), campaign, northMap, null,
+			Map<String, Object> published = engine.db().mutate(
+					se.hirt.mcp.rpg.persistence.Database.Mutation.of("legacy_poi_fixture", cid, op(), "GM", Map.of()),
+					tx -> maps.publishRegionInTx(tx, cid, map("name", "River country", "geometry",
+							map("bounds_ft", List.of(0, 0, 1000, 1000)), "features",
+							List.of(map("key", "river", "kind", "RIVER", "path_ft", initialPath, "width_ft", 10)))));
+			String mapRef = (String) published.get("map_ref");
+			Map<String, Object> note = maps.annotate(op(), campaign, mapRef, null,
 					map("key", "castle-nefaria", "kind", "WORLD_POI", "name", "Castle Nefaria", "position_ft",
-							List.of(750, 1250), "create_location", map("name", "Castle Nefaria", "kind", "SITE")));
+							List.of(750, 250), "create_location", map("name", "Castle Nefaria", "kind", "SITE")));
 			assertEquals(true, note.get("created"));
-			Map<String, Object> document = m(maps.get(campaign, northMap).get("document"));
-			assertEquals(extended.toString(), list(document.get("features")).stream()
+			Map<String, Object> document = m(maps.get(campaign, mapRef).get("document"));
+			assertEquals(initialPath.toString(), list(document.get("features")).stream()
 					.filter(f -> "river".equals(f.get("key"))).findFirst().orElseThrow().get("path_ft").toString());
 			assertTrue(list(document.get("features")).stream().anyMatch(f -> "castle-nefaria".equals(f.get("key"))));
-			assertEquals(atlas + "[0,1]", maps.get(campaign, northMap).get("address"));
+			assertThrows(RpgException.class, () -> maps.begin(op(), campaign, "REGION", map("name", "New region")));
 		}
 	}
 
@@ -265,7 +257,7 @@ class MapAuthoringTest {
 	}
 
 	@Test
-	void oldCampaignResumeStagesOneSourcedMapWithoutMovingOrAgingTheParty() throws Exception {
+	void oldCampaignResumeSignalsSheetNeededWithoutMovingOrAgingTheParty() throws Exception {
 		try (Engine engine = TestCampaigns.engine(TestCampaigns.tempDb("map-legacy-preparation"))) {
 			String campaign = TestCampaigns.committedCampaign(engine);
 			engine.sessions().bootstrap(op(), campaign, null);
@@ -290,46 +282,23 @@ class MapAuthoringTest {
 			Map<String, List<Map<String, Object>>> before = engine.db().snapshot(cid);
 			Map<String, Object> resumed = engine.sessions().bootstrap(op(), campaign, null);
 			Map<String, Object> world = m(resumed.get("world_maps"));
-			assertEquals("PREPARATION_REQUIRED", world.get("status"));
-			String prep = (String) world.get("preparation");
-			assertEquals(prep,
-					m(engine.sessions().bootstrap(op(), campaign, null).get("world_maps")).get("preparation"));
+			assertEquals("SHEET_NEEDED", world.get("status"));
+			assertEquals("world_map:FACTS", world.get("next_operation"));
 			Map<String, List<Map<String, Object>>> staged = engine.db().snapshot(cid);
 			assertEquals(before.get("game_clock"), staged.get("game_clock"));
 			assertEquals(before.get("character"), staged.get("character"));
 			assertEquals(before.get("location_connection"), staged.get("location_connection"));
-			MapAuthoringService maps = new MapAuthoringService(engine.db(), engine.rules());
-			assertFalse(list(m(maps.get(campaign, prep).get("proposal")).get("legacy_constraints")).isEmpty());
-			assertThrows(RpgException.class, () -> maps.publish(op(), campaign, prep, null));
-			maps.revise(op(), campaign, prep, null, map("review_required", false));
-			maps.publish(op(), campaign, prep, null);
-			Map<String, List<Map<String, Object>>> published = engine.db().snapshot(cid);
-			assertEquals(before.get("game_clock"), published.get("game_clock"));
-			assertEquals(before.get("character"), published.get("character"));
-			assertEquals(before.get("location_connection"), published.get("location_connection"));
-			assertEquals(before.get("location"), published.get("location"));
+			assertEquals(before.get("location"), staged.get("location"));
+			String factsJson = se.hirt.mcp.rpg.protocol.Json
+					.write(engine.worldMaps().facts(campaign, map("location", existingRegion)));
+			assertTrue(factsJson.contains("Old quarry"));
 		}
 	}
 
 	@Test
-	void farNorthernSheetDerivesColdClimateInsteadOfCopyingTheOpeningClimate() throws Exception {
-		try (Engine engine = TestCampaigns.engine(TestCampaigns.tempDb("map-latitude-climate"))) {
-			String campaign = TestCampaigns.committedCampaign(engine);
-			engine.sessions().bootstrap(op(), campaign, null);
-			MapAuthoringService initialMaps = new MapAuthoringService(engine.db(), engine.rules());
-			Map<String, Object> initialRegion = initialMaps.begin(op(), campaign, "REGION",
-					map("name", "Climate frame", "geometry", map("bounds_ft", List.of(0, 0, 528000, 528000))));
-			initialMaps.publish(op(), campaign, initialRegion.get("preparation").toString(), null);
-			String atlas = engine.db().read(
-					tx -> "atlas:" + tx.queryOne("SELECT id FROM map_atlas WHERE campaign_id=? ORDER BY id LIMIT 1",
-							Ref.id(campaign, "campaign")).orElseThrow().id());
-			MapAuthoringService maps = new MapAuthoringService(engine.db(), engine.rules());
-			Map<String, Object> north = maps.begin(op(), campaign, "REGION",
-					map("name", "Polar reaches", "atlas_ref", atlas, "sheet_y", 24));
-			assertEquals("POLAR", m(m(north.get("proposal")).get("climate")).get("baseline"));
-			Map<String, Object> saved = maps.publish(op(), campaign, (String) north.get("preparation"), null);
-			assertEquals("POLAR", m(m(m(saved.get("map")).get("document")).get("climate")).get("baseline"));
-		}
+	void farNorthernAtlasCoordinatesDerivePolarLatitudeBand() {
+		Map<String, Object> geo = AtlasCoordinates.geographic(264000, 24.5 * 528000, 43.5, 0.0, 6_371_000.0);
+		assertTrue(((Number) geo.get("latitude")).doubleValue() > 70.0);
 	}
 
 	@Test

@@ -52,8 +52,12 @@ their shared edges. Do not introduce a dramatic biome/temperature change merely 
 crossed a sheet boundary. Existing-campaign facts constrain the opening anchor and override defaults.
 
 Long journeys toward a pole can lead through colder woodland, tundra and eventually permanent ice,
-with transitions shaped by latitude, elevation and regional conditions. Let these changes emerge over
-appropriate world distances rather than placing every climate within a few neighboring sheets.
+with transitions shaped by latitude, elevation and regional conditions. Remember Earth-scale proportions
+(1° of latitude is roughly 69 miles / 111 km): a single regional sheet normally spans one climate band
+plus local elevation, coastal or rain-shadow relief rather than packing every climate into a few
+neighboring sheets. Choose only the biome covers that fit the sheet's latitude and premise
+(`FOREST`, `JUNGLE`, `SAVANNAH`, `STEPPE`, `MARSH`, `MOOR`, `HEATH`, `FARMLAND`, `SALT_FLAT`,
+`DESERT`, `BADLANDS`, `ASHLAND`, `TUNDRA`, `GLACIER`) rather than treating them as a checklist.
 
 ## Coastal opening preference
 
@@ -190,23 +194,30 @@ These illustrate variety; choose or invent a premise suited to the campaign:
 
 ## Authoring output and review
 
-Produce the structured proposal required by the generation tool, accompanied by a concise explanation:
+Author overland, settlement and site maps as declarative `world_map` sheets (`COUNTRY`, `LOCAL`,
+`SETTLEMENT`, `SITE`) via `world_map:SHEET` and incremental `world_map:PUT` batches (see
+[MAP_USAGE.md](MAP_USAGE.md#build-and-extend-the-world-world_map--render_map)). Accompany initial
+proposals with a concise explanation covering:
 
 - Geographic premise and visual character, with major terrain and land/water relationships.
 - Geographic placement and regional climate, including the opening latitude and relevant modifiers.
-- Key settlements/landmarks, their purpose, proposed positions and relevant relationships.
-- The initial key road network, crossings, physical distances, travel assumptions and known barriers,
-  including outward main-road continuations or appropriate island/sea connections.
+- Key settlements/landmarks, their purpose, proposed positions, relative scale (especially civic and
+  monumental buildings on `SETTLEMENT`/`SITE` sheets) and relevant relationships.
+- The initial key road network, crossings, harbor/gate links, physical distances, travel assumptions
+  and known barriers, including outward main-road continuations or appropriate island/sea connections.
 - Hills, mountains, valleys and pass anchors, with the rationale for important ridge crossings/bypasses.
 - Starting location/position and initial party knowledge, or continuity with the incoming journey.
 - Edge continuations and constraints for later atlas expansion; distinguish established facts from
   revisable creative intentions about ungenerated areas.
 - A few optional discovery/adventure opportunities and any intentional fantasy departures.
 
-Use existing references where available and the tool's draft-key conventions for new entities; the
-engine assigns canonical identities. Let the engine control texture/output pixel sizing and validate
-geometry. Commit the actual accepted geography and creative choices for reuse rather than asking the
-next model to recreate the region from prose or a seed.
+Use existing references (`location_ref` / `ref`) where available and stable element `key`s; the
+engine validates geometry, renders deterministic SVG/PNG via `render_map` on `sheet:N`, and runs
+cartographic checks (`world_map:CHECK`). Sheets stay living documents after promotion to `LIVE`:
+ongoing construction, damage, ruins and replacement are authored with `status`, `since`/`until`/`due`
+dates and `replaces`/`extends` lineage so historical states remain renderable via `as_of` and
+auditable via `changed_since`. Commit the actual accepted geography and creative choices for reuse
+rather than asking the next model to recreate the region from prose or a seed.
 
 Propose meaningful road/river bends and terrain boundaries as structured geometry, not only endpoints
 or adjectives. The engine can resolve/smooth a coarse proposal, validate crossings and commit the

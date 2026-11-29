@@ -1,8 +1,10 @@
 # Dungeon maps
 
-Status: design and implementation targets. The core dungeon/scene authoring, PNG/text rendering,
-incremental reveal and tactical grid support are implemented. See [supported map workflows](MAP_USAGE.md)
-and the [backlog](BACKLOG.md) for the delivered surface and remaining extensions.
+Status: design and implementation targets. The core dungeon/scene authoring, deterministic vector PNG/SVG + text
+rendering (`TacticalCartographer` + `TacticalProps`, with wood/stone/biome finishes, prop variants, Fog of War,
+wall-occluded light pools and imported `asset:N` textures), incremental reveal and tactical grid support are
+implemented. See [supported map workflows](MAP_USAGE.md) and the [backlog](BACKLOG.md) for the delivered surface and
+remaining extensions.
 The shared tactical scene model also covers incidental street, inn-entrance and roadside combat without
 requiring a complete settlement map. Detailed settlement authoring helpers remain a later extension.
 The [shared map format and outdoor cartography design](MAP_FORMAT.md) covers regional support and broader
@@ -156,6 +158,19 @@ blueprint before exact geometry is known. Later detail preserves accepted commit
 boss and exceptional rewards explicit rather than applying one high difficulty to every room;
 ordinary corridors and incidental locks may remain simple. Publication materializes the authored
 sources, not an immediate grant of their loot to the party.
+
+For multi-story buildings (inns, shops, smithies, manors, temples, guardhouses), `map_preparation:BEGIN`
+and `REVISE` resolve declarative architectural helpers on the DM's behalf (`MapLayoutHelpers`,
+`MapBuildingGrammars`, `MapArchitectureLinter`): rooms accept `furnish` kits (`INN_TAPROOM`, `INN_KITCHEN`,
+`INN_BEDROOM`, `INN_SUITE`, `INN_BUNKROOM`, `INN_OFFICE`, `UPPER_CORRIDOR`, `STABLE`, `PRIVY`, `SHOPFRONT`,
+`SMITHY_FORGE`, `APOTHECARY`, `GREAT_HALL`, `STUDY`, `TEMPLE_SANCTUARY`, `GUARDROOM`, `ARMORY`,
+`HOLDING_CELL`, plus `wealth: RUSTIC|MODEST|WEALTHY`) and cross-floor footprint inheritance (`over_room` /
+`shell_of` + `jetty_ft`); furnishings accept wall/corner/center/`relative_to` anchors with automatic
+room-facing `rotation_deg` and doorway/stair avoidance; cross-level `STAIRS` auto-align `[x, y]` and
+indoor `hearth`s auto-project upper-floor `chimney_flue` piers (or pair via `stack_with`). `VALIDATE`
+reports advisory `architectural_notes` (chimney stacking, facing-into-wall, counter/stall clearance,
+circulation through service rooms, indoor/outdoor mismatches, missing windows), and `TacticalCartographer`
+renders pitched roofs over single-story wings plus softly hazed outdoor courtyards on upper stories.
 
 Challenge guidance uses a simple **DC 15 fallback**, chosen during preparation, without party-level
 scaling. Locked connections/objects receive `challenges.pick_lock`; secret features receive

@@ -167,6 +167,10 @@ public final class MapBundleService {
 		long cid = Ref.id(campaignRef, Ref.CAMPAIGN);
 		Map<String, byte[]> archive = readArchive(source);
 		Map<String, Object> manifest = readJson(archive, "manifest.json"), snapshot = readJson(archive, "map.json");
+		if ("REGION".equalsIgnoreCase(String.valueOf(snapshot.get("kind")))) {
+			throw RpgException.validation(List.of(new se.hirt.mcp.rpg.protocol.Violation("bundle", "REGION_RETIRED",
+					"Importing legacy REGION map bundles is retired. Author regional maps with world_map:SHEET and world_map:PUT.")));
+		}
 		if (!"rpgmap".equals(manifest.get("format")) || !(manifest.get("version") instanceof Number version)
 				|| version.intValue() != VERSION)
 			throw RpgException.invalidArgument("Unsupported map bundle format/version.");

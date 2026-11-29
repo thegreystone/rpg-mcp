@@ -192,6 +192,17 @@ public final class WorldService {
 						c.get("connection_ref") == null ? null : String.valueOf(c.get("connection_ref")),
 						Boolean.TRUE.equals(c.get("create_new"))));
 			}
+			// Optional geographic/cartographic facts & population persisted to location_fact (Step 1.3)
+			if (s.get("population") != null) {
+				persistPopulationFact(tx, campaignId, location.id(), s.get("population"));
+			}
+			if (s.get("facts") instanceof List<?> factList) {
+				for (Object fo : factList) {
+					if (fo instanceof Map<?, ?> fm) {
+						persistLocationFact(tx, campaignId, location.id(), (Map<String, Object>) fm);
+					}
+				}
+			}
 			Row after = tx.get("location", location.id());
 			tx.touched(Ref.of(Ref.LOCATION, after.id()), after.lng("revision"));
 			var result = new LinkedHashMap<String, Object>(detail(tx, after));
@@ -1063,5 +1074,100 @@ public final class WorldService {
 			cursor = l == null ? null : l.lng("parent_id");
 		}
 		return out;
+	}
+
+	private static void persistPopulationFact(Tx tx, long campaignId, long locationId, Object rawPop) {
+		int value;
+		int sinceDay = 0;
+		String origin = "ESTABLISHED";
+		if (rawPop instanceof Number n) {
+			value = n.intValue();
+		} else if (rawPop instanceof Map<?, ?> m && m.get("value") instanceof Number n) {
+			value = n.intValue();
+			if (m.get("since_day") instanceof Number sd) {
+				sinceDay = Math.max(0, sd.intValue());
+			}
+			if (m.get("origin") instanceof String o && !o.isBlank()) {
+				origin = o.trim().toUpperCase(Locale.ROOT);
+			}
+		} else {
+			throw RpgException.invalidArgument("population must be a non-negative integer or {value, since_day?}.");
+		}
+		if (value < 0) {
+			throw RpgException.invalidArgument("population cannot be negative.");
+		}
+		upsertLocationFact(tx, campaignId, locationId, "POPULATION", "", Map.of("population", value), origin, List.of(),
+				sinceDay);
+	}
+
+	private static void persistLocationFact(Tx tx, long campaignId, long locationId, Map<String, Object> raw) {
+		String factType = null;
+		String targetRef = "";
+		var payload = new LinkedHashMap<String, Object>();
+		String origin = raw.get("origin") instanceof String o && !o.isBlank() ? o.trim().toUpperCase(Locale.ROOT)
+				: "ESTABLISHED";
+		int sinceDay = raw.get("since_day") instanceof Number n ? Math.max(0, n.intValue()) : 0;
+		List<String> sources = new ArrayList<>();
+		if (raw.get("sources") instanceof List<?> sl) {
+			for (Object o : sl) {
+				if (o != null) {
+					sources.add(String.valueOf(o));
+				}
+			}
+		}
+		if (raw.get("type") instanceof String t && !t.isBlank()) {
+			factType = t.trim().toUpperCase(Locale.ROOT);
+			if (raw.get("target") != null) {
+				targetRef = String.valueOf(raw.get("target")).trim();
+			}
+		} else {
+			for (String key : List.of("on", "upstream_of", "downstream_of", "side_of", "bearing_from", "within",
+					"at_edge_of", "coastal", "same_as", "faces", "size")) {
+				if (raw.containsKey(key) && raw.get(key) != null) {
+					factType = key.toUpperCase(Locale.ROOT);
+					Object v = raw.get(key);
+					if (v instanceof String s) {
+						targetRef = s.trim();
+					} else if (!(v instanceof Boolean)) {
+						payload.put(key, v);
+					}
+					break;
+				}
+			}
+		}
+		if (factType == null) {
+			throw RpgException.invalidArgument(
+					"Each location fact must specify a fact key (bearing_from, side_of, on, coastal, within, upstream_of, downstream_of, same_as, faces, size) or 'type'.");
+		}
+		for (var e : raw.entrySet()) {
+			String k = e.getKey();
+			if (!List.of("type", "target", "origin", "sources", "since_day", factType.toLowerCase(Locale.ROOT))
+					.contains(k)) {
+				payload.put(k, e.getValue());
+			}
+		}
+		upsertLocationFact(tx, campaignId, locationId, factType, targetRef, payload, origin, sources, sinceDay);
+	}
+
+	private static void upsertLocationFact(
+		Tx tx, long campaignId, long locationId, String factType, String targetRef, Map<String, Object> payload,
+		String origin, List<String> sources, int sinceDay) {
+		Optional<Row> existing = tx.queryOne(
+				"SELECT id FROM location_fact WHERE location_id = ? AND fact_type = ? AND target_ref = ? AND since_day = ?",
+				locationId, factType, targetRef, sinceDay);
+		var cols = new LinkedHashMap<String, Object>();
+		cols.put("campaign_id", campaignId);
+		cols.put("location_id", locationId);
+		cols.put("fact_type", factType);
+		cols.put("target_ref", targetRef);
+		cols.put("fact_json", Json.write(payload));
+		cols.put("origin", origin);
+		cols.put("sources_json", Json.write(sources));
+		cols.put("since_day", sinceDay);
+		if (existing.isPresent()) {
+			tx.update("location_fact", existing.get().id(), cols);
+		} else {
+			tx.insert("location_fact", cols);
+		}
 	}
 }

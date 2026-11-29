@@ -25,7 +25,7 @@ class MapToolDeliveryTest {
 					assertFalse(argument.description().isBlank(), method.getName() + ": " + parameter.getName());
 				}
 			}
-		assertEquals(24, toolCount);
+		assertEquals(25, toolCount);
 	}
 
 	@Test

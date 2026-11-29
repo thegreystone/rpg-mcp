@@ -41,23 +41,23 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Test helpers: builds the EXECUTION_EXAMPLE.md campaign (Richard Greystone, human sorcerer)
  * through the real services.
  */
-final class TestCampaigns {
+public final class TestCampaigns {
 
 	private static final AtomicInteger OPS = new AtomicInteger();
 
 	private TestCampaigns() {
 	}
 
-	static String op() {
+	public static String op() {
 		return "op-" + OPS.incrementAndGet();
 	}
 
-	static Path tempDb(String name) throws Exception {
+	public static Path tempDb(String name) throws Exception {
 		Path dir = Files.createTempDirectory("rpg-mcp-" + name);
 		return dir.resolve("rpg.db");
 	}
 
-	static Engine engine(Path db) {
+	public static Engine engine(Path db) {
 		return new Engine(db, new ScriptedRollService(42), "test");
 	}
 
@@ -69,7 +69,7 @@ final class TestCampaigns {
 		return positions;
 	}
 
-	static Map<String, Object> map(Object ... kv) {
+	public static Map<String, Object> map(Object ... kv) {
 		var m = new LinkedHashMap<String, Object>();
 		for (int i = 0; i < kv.length; i += 2) {
 			m.put((String) kv[i], kv[i + 1]);
@@ -113,9 +113,9 @@ final class TestCampaigns {
 	 * source-only.
 	 */
 	static String publishRegionalFixture(Engine engine, String campaign) {
-		String opening = engine.db().read(tx -> "location:"
-				+ tx.get("campaign", se.hirt.mcp.rpg.protocol.Ref.id(campaign, "campaign")).lng("current_location_id"));
-		var draft = engine.maps().begin(op(), campaign, "REGION", map("name", "Authored Bellhaven coast", "geometry",
+		long cid = se.hirt.mcp.rpg.protocol.Ref.id(campaign, "campaign");
+		String opening = engine.db().read(tx -> "location:" + tx.get("campaign", cid).lng("current_location_id"));
+		Map<String, Object> proposal = map("name", "Authored Bellhaven coast", "geometry",
 				map("bounds_ft", List.of(0, 0, 528000, 528000)), "rooms", List.of(map("key", "bellhaven", "name",
 						"Bellhaven - South Gate", "location_ref", opening, "point_ft", List.of(180000, 180000))),
 				"features",
@@ -134,12 +134,15 @@ final class TestCampaigns {
 										List.of(180000, 400000))),
 						map("key", "ridge", "kind", "MOUNTAIN", "name", "Harrow Hills", "polygon_ft",
 								List.of(List.of(380000, 330000), List.of(480000, 300000), List.of(500000, 440000),
-										List.of(430000, 450000))))));
-		return (String) engine.maps().publish(op(), campaign, (String) draft.get("preparation"), null).get("map_ref");
+										List.of(430000, 450000)))));
+		Map<String, Object> pub = engine.db().mutate(
+				se.hirt.mcp.rpg.persistence.Database.Mutation.of("legacy_regional_fixture", cid, op(), "GM", Map.of()),
+				tx -> engine.maps().publishRegionInTx(tx, cid, proposal));
+		return (String) pub.get("map_ref");
 	}
 
 	/** Runs the whole wizard and returns the committed campaign ref ("campaign:N"). */
-	static String committedCampaign(Engine engine) {
+	public static String committedCampaign(Engine engine) {
 		String campaign = (String) engine.campaigns().create(op(), null, "srd5e").get("campaign");
 		engine.campaigns().updateSetup(op(), campaign, null, map("player_age", 53));
 		engine.campaigns().updateSetup(op(), campaign, null, map("content_profile", "PEGI_18"));

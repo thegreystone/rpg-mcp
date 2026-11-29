@@ -51,8 +51,8 @@ public class MapTools {
 				engine.db().file().toAbsolutePath().getParent());
 	}
 
-	@Tool(name = "map_preparation", description = "Staged DUNGEON/SCENE/REGION map authoring, texture assets and portable bundles (GM private; see get_instructions topic MAPS and rpg://maps/catalog). Actions: "
-			+ "BEGIN (mut) {kind: DUNGEON|SCENE|REGION, proposal}; "
+	@Tool(name = "map_preparation", description = "Staged DUNGEON/SCENE tactical map authoring, texture assets and portable bundles (world/region maps use world_map; GM private; see get_instructions topic MAPS and rpg://maps/catalog). Actions: "
+			+ "BEGIN (mut) {kind: DUNGEON|SCENE, proposal}; "
 			+ "REVISE (mut) {preparation, changes, expected_revision?}; " + "VALIDATE (read) {preparation}; "
 			+ "PUBLISH (mut) {preparation, expected_revision?}; " + "IMPORT_ASSET (mut) {source_path, repeat_ft?}; "
 			+ "EXPORT_BUNDLE (read) {map}; "
@@ -223,39 +223,168 @@ public class MapTools {
 		});
 	}
 
-	@Tool(name = "render_map", description = "READ-ONLY. Render map:N (PLAYER or GM) or draft preview preparation:N (requires audience GM) as PNG plus text and marker targets. "
-			+ "options: grid_ft 5|10, max_pixels <=2048, style DEFAULT|PARCHMENT|HIGH_CONTRAST, technical_text, material_overrides. include_image:false returns text only.", annotations = @Tool.Annotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false))
+	@Tool(name = "world_map", description = "Declarative vector country, local, settlement and site map sheets (see get_instructions topic MAPS and SCHEMA). Actions: "
+			+ "SCHEMA (read) {kind?}; " + "FACTS (read) {location, section?}; "
+			+ "SHEET (mut) {sheet?, location_ref?, adjacent_to?, world_offset?, scale?, unit?, origin?, extent?, title?, compass?, scale_bar?, style?, status?, expected_revision?}; "
+			+ "PUT (mut) {sheet, elements, expected_revision?, dry_run?}; "
+			+ "REMOVE (mut) {sheet, keys, expected_revision?, reason?}; "
+			+ "GET (read) {sheet?, keys?, kind?, window?, changed_since?, cursor?}; "
+			+ "CHECK (read) {sheet, keys?, level?, cursor?}; "
+			+ "DESCRIBE (read) {sheet?, overview?, sheets?, window?, along?, audience?, cursor?}.", annotations = @Tool.Annotations(destructiveHint = false, openWorldHint = false))
+	ToolResponse worldMap(@ToolArg(description = "SCHEMA | FACTS | SHEET | PUT | REMOVE | GET | CHECK | DESCRIBE")
+	String action, @ToolArg(description = "campaign:N (optional for SCHEMA)", required = false)
+	String campaign, @ToolArg(description = "Idempotency key (required for mutating actions)", required = false)
+	String operation_id, @ToolArg(description = "Action parameters (see description)", required = false)
+	Map<String, Object> params) {
+		return ToolSupport.run("world_map", () -> {
+			String act = ToolArgs.action("world_map", action,
+					List.of("SCHEMA", "FACTS", "SHEET", "PUT", "REMOVE", "GET", "CHECK", "DESCRIBE"));
+			if ("SCHEMA".equals(act)) {
+				ToolArgs a = ToolArgs.of("world_map", act, "MAPS", params, "kind?", "kind");
+				return engine.worldMaps().schema(a.optStr("kind"));
+			}
+			String c = ToolArgs.reqCampaign("world_map", act, campaign);
+			return switch (act) {
+			case "FACTS" -> {
+				ToolArgs a = ToolArgs.of("world_map", act, "MAPS", params, "location, section?, cursor?", "location",
+						"section", "cursor");
+				var p = new LinkedHashMap<String, Object>();
+				p.put("location", a.reqStr("location"));
+				if (a.optStr("section") != null)
+					p.put("section", a.optStr("section"));
+				if (a.optStr("cursor") != null)
+					p.put("cursor", a.optStr("cursor"));
+				yield engine.worldMaps().facts(c, p);
+			}
+			case "SHEET" -> {
+				String op = ToolArgs.reqOp("world_map", act, operation_id);
+				ToolArgs a = ToolArgs.of("world_map", act, "MAPS", params,
+						"sheet?, location_ref?, adjacent_to?, world_offset?, scale?, unit?, origin?, extent?, title?, compass?, scale_bar?, style?, status?, origin_latitude?, origin_longitude?, world_radius_m?, climate?, from_legacy?, expected_revision?",
+						"sheet", "location_ref", "location", "adjacent_to", "world_offset", "scale", "unit", "origin",
+						"extent", "title", "compass", "scale_bar", "style", "status", "origin_latitude",
+						"origin_longitude", "world_radius_m", "climate", "from_legacy", "expected_revision");
+				yield engine.worldMaps().sheet(op, c, params == null ? Map.of() : params);
+			}
+			case "PUT" -> {
+				String op = Boolean.TRUE.equals(params == null ? null : params.get("dry_run")) ? operation_id
+						: ToolArgs.reqOp("world_map", act, operation_id);
+				ToolArgs.of("world_map", act, "MAPS", params, "sheet, elements, expected_revision?, dry_run?", "sheet",
+						"elements", "expected_revision", "dry_run");
+				yield engine.worldMaps().put(op, c, params == null ? Map.of() : params);
+			}
+			case "REMOVE" -> {
+				String op = ToolArgs.reqOp("world_map", act, operation_id);
+				ToolArgs.of("world_map", act, "MAPS", params, "sheet, keys, expected_revision?, reason?", "sheet",
+						"keys", "expected_revision", "reason");
+				yield engine.worldMaps().remove(op, c, params == null ? Map.of() : params);
+			}
+			case "GET" -> {
+				ToolArgs.of("world_map", act, "MAPS", params, "sheet?, keys?, kind?, window?, changed_since?, cursor?",
+						"sheet", "keys", "kind", "window", "changed_since", "cursor");
+				yield engine.worldMaps().get(c, params == null ? Map.of() : params);
+			}
+			case "CHECK" -> {
+				ToolArgs.of("world_map", act, "MAPS", params, "sheet, keys?, level?, cursor?", "sheet", "keys", "level",
+						"cursor");
+				yield engine.worldMaps().check(c, params == null ? Map.of() : params);
+			}
+			case "DESCRIBE" -> {
+				ToolArgs.of("world_map", act, "MAPS", params,
+						"sheet?, overview?, sheets?, window?, along?, audience?, cursor?", "sheet", "overview",
+						"sheets", "window", "along", "audience", "cursor");
+				yield engine.worldMaps().describe(c, params == null ? Map.of() : params);
+			}
+			default -> throw new IllegalStateException(act);
+			};
+		});
+	}
+
+	@Tool(name = "render_map", description = "READ-ONLY. Render map:N, preparation:N (GM), world_map sheet:N, or 'world' (stitched multi-tile world overview) as PNG/SVG plus text. "
+			+ "Tactical options: format PNG|SVG|BOTH, grid_ft 5|10, max_pixels <=2048, style DEFAULT|PARCHMENT|HIGH_CONTRAST, crop_to_level, technical_text, material_overrides. "
+			+ "Sheet/World options: format PNG|SVG|BOTH, overview, sheets, show_tile_grid, window, as_of, width_px <=2048, text_mode OUTLINES|LIVE_TEXT, inline_svg. include_image:false returns text/SVG only.", annotations = @Tool.Annotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false))
 	ToolResponse render(@ToolArg(description = "campaign:N")
-	String campaign, @ToolArg(description = "map:N or preparation:N (draft preview requires audience GM)")
+	String campaign, @ToolArg(description = "map:N, preparation:N (GM), sheet:N, or 'world' (stitched world overview)")
 	String map, @ToolArg(description = "PLAYER (default) or GM")
-	Optional<String> audience, @ToolArg(description = "Map level (default 0)")
+	Optional<String> audience, @ToolArg(description = "Tactical level (default 0; omit for sheet:N / 'world')")
 	Optional<Integer> level,
-		@ToolArg(description = "Render options (grid_ft, max_pixels, style, technical_text, material_overrides)")
+		@ToolArg(description = "Render options (tactical: format, grid_ft, max_pixels, style, crop_to_level, technical_text, material_overrides; sheet/world: format, overview, sheets, show_tile_grid, window, as_of, width_px, text_mode, inline_svg)")
 		Optional<Map<String, Object>> options,
-		@ToolArg(description = "true (default) for PNG + text; false for text only")
+		@ToolArg(description = "true (default) for PNG + text; false for text/SVG only")
 		Optional<Boolean> include_image) {
 		String selectedAudience = audience.orElse("PLAYER");
+		boolean isWorldOverview = map != null
+				&& ("world".equalsIgnoreCase(map.trim()) || "overview".equalsIgnoreCase(map.trim()));
+		if (isWorldOverview || (map != null && map.startsWith(Ref.SHEET + ":"))) {
+			Map<String, Object> opts = options.orElse(Map.of());
+			Integer levelVal = level.orElse(null);
+			boolean incImg = include_image.orElse(true);
+			boolean svgOnly = !incImg || (opts.get("format") instanceof String f && "SVG".equalsIgnoreCase(f.trim()));
+			if (svgOnly) {
+				return ToolSupport.run("render_map", () -> engine.worldMaps()
+						.renderSheet(campaign, map, selectedAudience, levelVal, opts, false).payload());
+			}
+			final byte[][] image = {null};
+			java.util.function.Supplier<Map<String, Object>> body = () -> {
+				var rendered = engine.worldMaps().renderSheet(campaign, map, selectedAudience, levelVal, opts, true);
+				image[0] = rendered.png();
+				return rendered.payload();
+			};
+			return ToolSupport.image("render_map", body, () -> image[0]);
+		}
 		int selectedLevel = level.orElse(0);
-		if (!include_image.orElse(true))
+		Map<String, Object> rawOpts = options.orElse(Map.of());
+		String fmt = String.valueOf(rawOpts.getOrDefault("format", "PNG")).trim().toUpperCase(Locale.ROOT);
+		boolean svgOnly = "SVG".equals(fmt);
+		if (!include_image.orElse(true) && !svgOnly)
 			return ToolSupport.run("render_map", () -> {
 				var context = renderContext(campaign, map, selectedAudience, selectedLevel);
 				var result = new LinkedHashMap<>(compact(context));
 				result.put("text", engine.mapRenderer().describe(SceneService.map(context.get("view")),
-						renderOptions(selectedAudience, options.orElse(Map.of()))));
-				result.put("markers", markers(SceneService.map(context.get("view")), options.orElse(Map.of())));
+						renderOptions(selectedAudience, rawOpts)));
+				result.put("markers", markers(SceneService.map(context.get("view")), rawOpts));
 				return result;
 			});
+		if (svgOnly) {
+			return ToolSupport.run("render_map", () -> {
+				Map<String, Object> context = renderContext(campaign, map, selectedAudience, selectedLevel);
+				Map<String, Object> view = SceneService.map(context.get("view"));
+				var rendered = engine.mapRenderer().render(view, renderOptions(selectedAudience, rawOpts),
+						textures(campaign, view, rawOpts));
+				var payload = new LinkedHashMap<String, Object>();
+				payload.put("map", map);
+				payload.put("mime_type", "image/svg+xml");
+				payload.put("width", rendered.width());
+				payload.put("height", rendered.height());
+				payload.put("transform", rendered.transform());
+				payload.put("text", rendered.text());
+				if (rendered.svg() != null) {
+					payload.put("svg", rendered.svg());
+				}
+				payload.put("markers", markers(view, rawOpts));
+				payload.put("meta", context.get("meta"));
+				return payload;
+			});
+		}
 		final byte[][] image = {null};
 		java.util.function.Supplier<Map<String, Object>> body = () -> {
 			Map<String, Object> context = renderContext(campaign, map, selectedAudience, selectedLevel);
-			var rendered = engine.mapRenderer().render(SceneService.map(context.get("view")),
-					renderOptions(selectedAudience, options.orElse(Map.of())),
-					textures(campaign, SceneService.map(context.get("view")), options.orElse(Map.of())));
+			Map<String, Object> view = SceneService.map(context.get("view"));
+			var rendered = engine.mapRenderer().render(view, renderOptions(selectedAudience, rawOpts),
+					textures(campaign, view, rawOpts));
 			image[0] = rendered.png();
-			return Map.of("map", map, "mime_type", "image/png", "width", rendered.width(), "height", rendered.height(),
-					"transform", rendered.transform(), "text", rendered.text(), "markers",
-					markers(SceneService.map(context.get("view")), options.orElse(Map.of())), "meta",
-					context.get("meta"));
+			var payload = new LinkedHashMap<String, Object>();
+			payload.put("map", map);
+			payload.put("mime_type", "image/png");
+			payload.put("width", rendered.width());
+			payload.put("height", rendered.height());
+			payload.put("transform", rendered.transform());
+			payload.put("text", rendered.text());
+			if (rendered.svg() != null) {
+				payload.put("svg", rendered.svg());
+			}
+			payload.put("markers", markers(view, rawOpts));
+			payload.put("meta", context.get("meta"));
+			return payload;
 		};
 		return ToolSupport.image("render_map", body, () -> image[0]);
 	}
@@ -352,6 +481,7 @@ public class MapTools {
 	private static Map<String, Object> compact(Map<String, Object> context) {
 		var result = new LinkedHashMap<>(context);
 		var view = new LinkedHashMap<>(SceneService.map(context.get("view")));
+		view.remove("lower_context");
 		for (String layer : List.of("rooms", "walls", "doors", "objects", "decor", "lights", "features", "annotations",
 				"actors")) {
 			Object value = view.get(layer);

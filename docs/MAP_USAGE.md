@@ -84,6 +84,23 @@ Local dungeon and scene geometry uses a one-inch precision profile. Beginning or
 physical coordinate and dimension fields to that precision and returns the resolved proposal. Rendering
 and spatial rules use those same saved coordinates. Cuts that collapse after rounding fail readiness;
 regional geography keeps its original precision.
+
+During `map_preparation:BEGIN` and `REVISE`, declarative architectural helpers work on the GM's behalf (`rpg://maps/catalog`
+lists `building_grammars`, `furnish_kits` and `placement_helpers`):
+- **Composable room `furnish` kits:** Setting `furnish` on a room (`INN_TAPROOM`, `INN_KITCHEN`, `INN_LARDER`,
+  `INN_CELLAR`, `INN_BEDROOM`, `INN_SUITE`, `INN_BUNKROOM`, `INN_OFFICE`, `UPPER_CORRIDOR`, `STABLE`, `PRIVY`,
+  `SHOPFRONT`, `SMITHY_FORGE`, `APOTHECARY`, `GREAT_HALL`, `STUDY`, `TEMPLE_SANCTUARY`, `GUARDROOM`, `ARMORY`,
+  `HOLDING_CELL`, plus optional `wealth: RUSTIC|MODEST|WEALTHY`) expands idempotently into ordinary editable keyed
+  `objects`, `decor` and exterior `window`s.
+- **Relational anchors & vertical cores:** Props can anchor via `{room, wall: NORTH|SOUTH|EAST|WEST, along?, aisle_ft?}`,
+  `{room, corner: NW|NE|SW|SE}`, `{room, anchor: CENTER}`, or `{relative_to, side: FRONT|BACK|LEFT|RIGHT}` (auto-setting
+  room-facing `rotation_deg` and avoiding doorways/stair landings). Rooms support `over_room`/`shell_of` (+ `jetty_ft`),
+  cross-level `STAIRS` auto-align `[x, y]`, and indoor `hearth`s auto-project upper-floor `chimney_flue` piers (or pair
+  via `stack_with`).
+- **Architectural lint & upper-floor context:** `VALIDATE` surfaces advisory `architectural_notes` (chimney stacking,
+  facing-into-wall, counter/stall clearance, guest circulation through kitchens, indoor/outdoor mismatches, missing
+  windows; suppressible with `accept_architecture: true` or `accepted_architecture_codes`). Rendering `level >= 1`
+  automatically shows pitched roofs over single-story ground wings and softly dimmed outdoor courtyards below.
 Entry into an accepted but unrealized blueprint returns the preparation reference instead of quietly
 replacing the promised dungeon with a generic battlefield.
 
@@ -125,10 +142,12 @@ Rooms retain damage and depleted loot. Use canonical inventory transfers to take
 another copy merely because an item appears on a map. Returning, re-rendering and fresh conversations
 reuse the same world. Checkpoints restore the corresponding geometry, placements and knowledge.
 
-`render_map` defaults to PLAYER-safe names and directions in its text, with numbered character markers.
-Structured `markers` supply references and exact `move_origin_ft` coordinates for tool calls. GM text
-includes those technical details; `options.technical_text` explicitly chooses either text format.
-Use `include_image:false` for text-only clients. Technical metadata is control data, not narration.
+`render_map` defaults to PLAYER-safe names and directions in its text, with numbered character markers, rendering
+tactical `SCENE` and `DUNGEON` maps through the deterministic vector pipeline (`format: PNG|SVG|BOTH`, supporting
+wood/stone/biome finishes, prop `variant`s, Fog of War, wall-occluded light pools and custom `asset:N` textures).
+Structured `markers` supply references and exact `move_origin_ft` coordinates for tool calls. GM text includes those
+technical details; `options.technical_text` explicitly chooses either text format. Use `include_image:false` for
+text-only clients. Technical metadata is control data, not narration.
 
 For a correction, first call `map_play:CONTEXT` with `audience: GM` and retain its `map_revision`.
 Then call `map_play:CORRECT_GEOMETRY` with the existing keys and only the geometry that was wrong:
@@ -367,48 +386,63 @@ artwork. It can contain private content; use a PLAYER rendering for a player han
 Import stages a reviewed draft and immutable assets; validate and publish separately. It does not
 grant inventory, create live occupants or replace campaign checkpoint restoration.
 
-## Build and extend the regional world
+## Build and extend the world (`world_map` & `render_map`)
 
-Campaign setup accepts a complete authored `adventure.world_map`. An authored place marked
-`opening: true` reuses the actual opening location. If no proposal is supplied, setup stages a sourced
-regional draft with `AUTHORING_REQUIRED`. It retains established locations and connections; the DM
-must supply missing terrain, settlement placement and road geometry before publishing. It does not
-invent a fixed set of towns for every campaign. The default latitude guidance is approximately 43.5
-degrees north. A structured `adventure.region` can supply `latitude`, `longitude`, `width_miles`,
-`height_miles`, `coastal` and `climate`; a complete proposal provides fuller creative control.
+Country, local, settlement and site maps use the declarative vector `world_map` tool (`map_preparation` is reserved
+for tactical `DUNGEON` and `SCENE` grids; `REGION` preparations are retired).
 
-The atlas index uses stable numeric map references and readable addresses:
+- **Campaign setup:** `adventure.world_map` accepts `{sheet, elements}` in the `world_map` format. When omitted, setup
+  returns `SHEET_NEEDED` pointing at `world_map:FACTS` and `world_map:SHEET`. Existing legacy 0.3.0 `REGION` maps and
+  unpublished drafts convert idempotently on bootstrap resume or via `world_map:SHEET {from_legacy: "map:N" | "preparation:N"}`
+  without altering clock, positions or party knowledge.
+- **Authoring workflow:**
+  1. Inspect `world_map:SCHEMA` (overview or per-`kind` details) and gather campaign truth with `world_map:FACTS {location}`
+     plus `chronicle:FIND`.
+  2. Create or update a sheet with `world_map:SHEET` (`location_ref`, `scale: COUNTRY|LOCAL|SETTLEMENT|SITE`,
+     `unit: MILE|YARD|FOOT|KM|METER`, `origin`, `extent`, `title`, `compass`, `scale_bar`, `style`, `status: DRAFT|LIVE`).
+     Coordinates use a flat local Euclidean plane (`+X` east, `+Y` north, `[0, 0]` at `origin`) stored in canonical feet.
+  3. Add or edit keyed elements incrementally with `world_map:PUT` (≤ 40 elements / ≤ 8,000 chars per call; `dry_run: true`
+     available). Use `COAST`/`ISLAND`, biome covers (`FOREST`, `JUNGLE`, `SAVANNAH`, `STEPPE`, `MARSH`, `MOOR`, `HEATH`,
+     `FARMLAND`, `SALT_FLAT`, `DESERT`, `BADLANDS`, `ASHLAND`, `TUNDRA`, `GLACIER`), relief (`HILLS`, `MOUNTAINS`, `RIDGE`,
+     `CLIFF`), places (`CITY`, `TOWN`, `VILLAGE`, `HAMLET`, `MANOR`, `INN`, `LANDMARK`, `RUIN`, etc.), watercourses & ways
+     (`RIVER`, `STREAM`, `LAKE`, `ROAD`, `TRACK`, `SEA_LANE`, `BORDER`, `BRIDGE`, `FORD`, `FERRY`, `PASS`), and settlement/site
+     elements (`WALL`, `GATE`, `DISTRICT`, `STREET`, `SQUARE`, `PRECINCT`, `GARDEN`, `CEMETERY`, `ORCHARD`, `YARD`, `GREEN`,
+     `FIELD`, `PIER`, `DOCK`, `SHIP`, `FOUNTAIN`, `MONUMENT`, and `BUILDING` with explicit footprints or one-line `at` + `use`
+     templates).
+  4. Validate with `world_map:CHECK` (geographic, topological, distance, relative-scale, gate/dock connectivity, settlement
+     and lifecycle rules; silence deliberate exceptions with `accept`), read prose summaries with `world_map:DESCRIBE`, and
+     promote to `status: LIVE` so `WorldGeography` feeds travel routes and roadside encounters directly from the sheet.
+     Crossings (`BRIDGE`, `FORD`, `FERRY`, `PASS`) and `GATE`s auto-infer `crosses`/`wall` from the nearest matching
+     watercourse, ridge or curtain wall when omitted, and settlement `via`/`passes` routes accept `BUILDING`, `SQUARE`,
+     `PIER`, `DOCK`, `FOUNTAIN`, `MONUMENT` and `SHIP` keys as destination nodes.
+- **Multi-tile expansion & stitched World Overview:** Expand a regional world map in any cardinal direction with
+  `world_map:SHEET {adjacent_to: {sheet: "sheet:1", side: "NORTH|SOUTH|EAST|WEST"}, title: {...}}`. The server inherits
+  scale/unit/extent, creates a sibling `REGION` location when needed, computes global planar offsets, and returns
+  `edge_handoffs` listing every `COAST`, `RIVER` and `ROAD` crossing the shared border already translated into the new
+  tile's local `[x, y]` coordinates (`world_map:CHECK` flags unmatched border features with `SEAM_UNMATCHED`).
+  `world_map:GET {}` returns `world_tiles` with global `world_extent`, `world_map:DESCRIBE {sheet: "world"}` summarizes
+  the composite world, and `render_map(campaign, "world")` renders a single stitched multi-tile World Overview plate
+  (joining contiguous cross-seam coasts, rivers and roads, deduplicating shared places, and shading unmapped quadrants
+  as *Uncharted Lands*). Child settlement `world_map:FACTS` also include `parent_world_context` (population, coastal
+  bearings, and incoming road/river compass octants from parent regional sheets).
+- **Vector rendering (`render_map` on `sheet:N`):** Produces deterministic SVG + 4×4 anti-aliased PNG from one shared
+  4-primitive `DrawingList` (`vector-1` / `atlas-1`) with bundled serif outlines (`text_mode: OUTLINES|LIVE_TEXT`).
+  Options: `format: PNG|SVG|BOTH`, `window: {west, east, south, north}`, `as_of` (historical game day), `width_px`
+  (`16..2048`), `text_mode`, `inline_svg` (capped at `< 60 KB`). Exported SVGs are written under
+  `campaigns/<id>/exports/maps/sheet-<n>-r<rev>-<audience>[-<hash>].svg` and live default SVGs are readable at
+  `rpg://campaigns/{campaign}/sheets/{sheet}/{audience}.svg`. `GM_ONLY` elements are stripped before layout and
+  procedural clearing generation on `PLAYER` renders.
+- **Living documents & temporal history:** Sheets stay editable in both `DRAFT` and `LIVE`. Elements carry `status`
+  (`PLANNED`, `FOOTINGS`, `BUILDING`, `STANDING`, `DAMAGED`, `RUINED`, `GONE`), `since`, `until`, `due` / `due_label`,
+  and lineage (`replaces`, `extends`). Status and population transitions on `PUT` close prior intervals in
+  `world_element_history` and open new intervals at `since` or the campaign clock day. Use `render_map(..., options: {as_of: "Day N"})`
+  to draw historical snapshots (`PLANNED`/`GONE` omitted, `FOOTINGS` dashed, `BUILDING` scaffolded, `RUINED` broken,
+  auto-dated subtitle when unset), `world_map:GET {sheet, changed_since: "Day N"}` to list additions, edits and `GONE`
+  removals (drafting corrections via `world_map:REMOVE` delete history and do not appear), and `world_map:CHECK` for
+  `OVERDUE_WORK`, `BUILT_ON_OCCUPIED`, `UNDATED_CHANGE` and `DRAWING_STALE`.
 
-```text
-atlas:7[-1,1]   atlas:7[0,1]   atlas:7[1,1]
-atlas:7[-1,0]   atlas:7[0,0]   atlas:7[1,0]
-```
-
-East increases X; north increases Y. Looking up an absent sheet reports that it has not been generated.
-Create its `REGION` preparation with `atlas_ref`, `sheet_x` and `sheet_y`. The response supplies fixed
-bounds, saved style and every existing neighbor's geography. Author the new region compatibly and
-publish once; read-only lookup does not expand the world. Geographic features use points, winding
-paths and polygons in atlas feet. Forest cover, water and relief remain independent properties.
-
-Road/river continuation preserves the same feature key and saved vertices. An explicit
-`extend_feature: true` can extend a saved path into the new sheet while keeping its previous geometry.
-New sheets validate incoming crossings and widths; water coverage must fit existing coastal edges.
-Restyling reuses those accepted paths and never rerolls the geography.
-
-`map_play:ANNOTATE` supports:
-
-- `WORLD_POI`: exact `position_ft` (also accepted as `point_ft`), a stable key/name, optional existing
-  `location_ref` or `create_location`, and appropriate visibility. Add the castle and re-render the
-  saved map instead of requesting a newly invented region.
-- `REPORT`: a sourced claim that can retain approximate coordinates or a qualitative description.
-  Its position is the party's report, not an automatic correction to canonical geography.
-- `NOTE`: party/GM/individual annotations and nicknames with their saved scope.
-
-For old campaigns without an atlas, mutating session bootstrap stages one regional preparation with
-existing location/connection evidence and creative guidance. Review the sourced constraints, retain
-contradictions/uncertain distances, set `review_required: false` after that review and publish through
-the same workflow. Repeated bootstrap resumes the draft rather than duplicating it. This preparation
-does not advance fictional time, move the party or convert an active legacy encounter.
+Already-published legacy 0.3.0 `REGION` maps remain readable (`map_play:CONTEXT`, `render_map` on `map:N`) and support
+`map_play:ANNOTATE` (`WORLD_POI`, `REPORT`, `NOTE`) for backwards compatibility until converted to sheets.
 
 ## Patrols, risk and interruptions
 

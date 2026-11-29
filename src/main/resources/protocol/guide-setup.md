@@ -42,8 +42,15 @@ session:STATE → session:CREATE
 - Record companion preferences with `campaign_setup:PARTY_DESIGN` (`params.preferences`, e.g.
   `{"authorship": "SURPRISE_ME"}` or `{"authorship": "COLLABORATIVE", "desired_roles": [...]}`).
 - Author `adventure` via `campaign_setup:UPDATE` (`premise`, `background_truth` (GM_ONLY), `opening_location`,
-  `immediate_goal`, optional `start_time`, `gm_notes`, and `world_map` from the premise, opening settlements,
-  key roads and geography). If `adventure.world_map` is omitted, commit stages a sourced REGION preparation with
-  `AUTHORING_REQUIRED` — review and author its geography before publishing (see topic `MAPS`).
+  `immediate_goal`, optional `start_time`, `gm_notes`, and `world_map` as `{sheet, elements}` from the premise,
+  opening settlements, key roads and geography). If `adventure.world_map` is omitted, commit reports `SHEET_NEEDED` —
+  call `world_map:FACTS` and author the sheet via `world_map:SHEET` + `world_map:PUT` before play (see topic `MAPS`).
+- **Starting region, hemisphere & biome scale:** When shaping the adventure's setting, pick a coherent hemisphere
+  (`origin_latitude > 0` = northern, `< 0` = southern), climate band and primary biome (`GLACIER`, `TUNDRA`, `FOREST`,
+  `HILLS`, `MOUNTAINS`, `STEPPE`, `SAVANNAH`, `DESERT`, `BADLANDS`, `JUNGLE`, `MARSH`, `ASHLAND`). On an Earth-sized
+  world 1° of latitude is ~69 miles, so a typical 60–150 mile `COUNTRY` sheet spans only ~1–2° of latitude: give it
+  **one primary climate zone plus plausible local transitions** (coast/fjords, elevation, mountain rain shadow, river
+  marshes) rather than crowding contrasting latitude belts onto a single map tile; let broader biome shifts unfold
+  across neighboring sheets or wider extents (unless setting magic explains an anomaly).
 - Validate with `campaign_setup:VALIDATE`, read the compact review back to the player, then commit atomically
   with `campaign_setup:COMMIT`. Afterward suggest starting a fresh conversation so play starts with a clean context.

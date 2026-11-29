@@ -947,12 +947,11 @@ public final class TravelJourneyService {
 		String scope = String.valueOf(policy.getOrDefault("_scope_ref", "DEFAULT"));
 		if (!scope.startsWith("connection:"))
 			return Math.round(total * fraction);
-		Row edge = tx.get("location_connection", Ref.id(scope, Ref.CONNECTION));
-		Row feature = se.hirt.mcp.rpg.maps.MapAuthoringService.regionalFeature(tx, journey.lng("campaign_id"), scope)
-				.orElse(null);
-		String authoredFrom = feature == null ? Ref.of(Ref.LOCATION, edge.lng("location_a_id"))
-				: String.valueOf(feature.map("properties_json").getOrDefault("from_location_ref",
-						Ref.of(Ref.LOCATION, edge.lng("location_a_id"))));
+		long connId = Ref.id(scope, Ref.CONNECTION);
+		Row edge = tx.get("location_connection", connId);
+		var route = se.hirt.mcp.rpg.maps.WorldGeography.route(tx, journey.lng("campaign_id"), connId).orElse(null);
+		String authoredFrom = route == null ? Ref.of(Ref.LOCATION, edge.lng("location_a_id"))
+				: Ref.of(Ref.LOCATION, route.startLocationId());
 		List<Map<String, Object>> legs = se.hirt.mcp.rpg.maps.SceneService.maps(journey.list("route_json"));
 		double weight = legs.stream().mapToDouble(leg -> ((Number) leg.getOrDefault("minutes", 60)).doubleValue())
 				.sum(), before = 0;
@@ -1024,17 +1023,17 @@ public final class TravelJourneyService {
 			return Map.of();
 		Map<String, Object> anchor = anchor(journey, journey.lng("elapsed_seconds"));
 		Object connection = anchor.get("connection_ref");
-		Row feature = connection == null ? null : se.hirt.mcp.rpg.maps.MapAuthoringService
-				.regionalFeature(tx, cid, String.valueOf(connection)).orElse(null);
-		List<List<Double>> worldPath = feature == null ? List.of()
-				: coordinates(feature.map("geometry_json").get("coordinates"));
+		se.hirt.mcp.rpg.maps.WorldGeography.RouteResult route = connection == null ? null
+				: se.hirt.mcp.rpg.maps.WorldGeography.route(tx, cid, Ref.id(connection.toString(), Ref.CONNECTION))
+						.orElse(null);
+		List<List<Double>> worldPath = route == null ? List.of() : route.pathFt();
 		double fraction = anchor.get("leg_fraction") instanceof Number n ? n.doubleValue() : .5;
 		boolean reverse = false;
 		if (connection != null) {
 			Row edge = tx.get("location_connection", Ref.id(connection.toString(), Ref.CONNECTION));
 			for (Map<String, Object> leg : se.hirt.mcp.rpg.maps.SceneService.maps(journey.list("route_json")))
 				if (connection.equals(leg.get("connection_ref"))) {
-					Object pathFrom = feature == null ? null : feature.map("properties_json").get("from_location_ref");
+					String pathFrom = route == null ? null : Ref.of(Ref.LOCATION, route.startLocationId());
 					reverse = pathFrom == null
 							? Ref.id(leg.getOrDefault("connection_from", leg.get("from")).toString(),
 									Ref.LOCATION) == edge.lng("location_b_id")
@@ -1049,10 +1048,16 @@ public final class TravelJourneyService {
 		var document = new LinkedHashMap<String, Object>();
 		document.put("bounds_ft", List.of(0, 0, 100, 100));
 		document.put("enclose_rooms", false);
+		String policyTerrain = String.valueOf(journey.map("policy_json").getOrDefault("terrain", "")).trim()
+				.toUpperCase(Locale.ROOT);
+		String groundMaterial = route == null ? policyGroundMaterial(policyTerrain) : "GRASS";
 		document.put("rooms", List.of(Map.of("key", "roadside-ground", "rect_ft", List.of(0, 0, 100, 100), "enclosed",
-				false, "material", "GRASS")));
+				false, "material", groundMaterial)));
 		document.put("journey_ref", "journey:" + journey.id());
 		document.put("route_anchor", anchor);
+		if (route != null) {
+			document.put("frame_ref", route.frameRef());
+		}
 		document.put("world_origin_ft", List.of(ox, oy));
 		document.put("journey_world_anchor_ft", List.of(world[0], world[1]));
 		document.put("journey_entry_origin_ft", List.of(50, 50));
@@ -1066,31 +1071,19 @@ public final class TravelJourneyService {
 		List<List<Double>> localPath = worldPath.size() < 2 ? List.of(List.of(0d, 50d), List.of(100d, 50d))
 				: worldPath.stream().map(p -> List.of(p.get(0) - ox, p.get(1) - oy)).toList();
 		document.put("route_world_path_ft", worldPath);
-		double width = feature == null ? 10 : se.hirt.mcp.rpg.maps.SceneService
-				.number(feature.map("properties_json"), "width_ft", 10).doubleValue();
+		double width = route == null ? 10 : route.widthFt();
 		List<Map<String, Object>> localRoads = se.hirt.mcp.rpg.maps.TacticalGeography.clip(
 				List.of(Map.of("kind", "ROAD", "path_ft", localPath, "width_ft", width)), List.of(0d, 0d, 100d, 100d));
 		document.put("roads", localRoads);
 		document.put("route_path_ft", localRoads.isEmpty() ? List.of() : localRoads.getFirst().get("path_ft"));
 		var terrain = new ArrayList<Map<String, Object>>();
-		if (feature != null)
-			for (Row region : tx.query(
-					"SELECT * FROM map_feature WHERE campaign_id=? AND atlas_id=? AND UPPER(kind) IN ('FOREST','FIELD','GRASSLAND','WATER','LAKE','RIVER','MOUNTAIN','HILL') ORDER BY id LIMIT 128",
-					cid, feature.lng("atlas_id"))) {
-				Map<String, Object> geometry = region.map("geometry_json");
-				List<List<Double>> points = coordinates(geometry.get("coordinates"));
-				if (points.isEmpty())
-					continue;
-				List<List<Double>> local = points.stream().map(p -> List.of(p.get(0) - ox, p.get(1) - oy)).toList();
-				var item = new LinkedHashMap<String, Object>();
-				item.put("kind", region.str("kind"));
-				item.put("material", region.str("kind"));
-				item.put("PATH".equals(geometry.get("type")) ? "path_ft" : "polygon_ft", local);
-				if (region.map("properties_json").get("width_ft") != null)
-					item.put("width_ft", region.map("properties_json").get("width_ft"));
-				terrain.add(item);
+		if (route != null) {
+			for (var tf : se.hirt.mcp.rpg.maps.WorldGeography.terrainNear(tx, cid, route.frameRef(), ox, oy, ox + 100,
+					oy + 100)) {
+				terrain.add(tf.toLocalFeature(ox, oy));
 			}
-		if (feature == null && "forest".equalsIgnoreCase(String.valueOf(journey.map("policy_json").get("terrain")))) {
+		}
+		if (route == null && "FOREST".equals(policyTerrain)) {
 			terrain.add(Map.of("kind", "FOREST", "polygon_ft",
 					List.of(List.of(0, 0), List.of(100, 0), List.of(100, 40), List.of(0, 40))));
 			terrain.add(Map.of("kind", "FOREST", "polygon_ft",
@@ -1099,15 +1092,33 @@ public final class TravelJourneyService {
 		List<Map<String, Object>> clippedTerrain = se.hirt.mcp.rpg.maps.TacticalGeography.clip(terrain,
 				List.of(0d, 0d, 100d, 100d));
 		document.put("features", clippedTerrain);
-		document.put("decor", roadsideDecor(ox, oy, localRoads, width, clippedTerrain));
+		document.put("decor", roadsideDecor(ox, oy, localRoads, width, clippedTerrain, groundMaterial));
 		return document;
 	}
 
+	private static String policyGroundMaterial(String policyTerrain) {
+		return switch (policyTerrain) {
+		case "DESERT", "SAND" -> "DESERT";
+		case "BADLANDS" -> "BADLANDS";
+		case "ASHLAND", "VOLCANIC" -> "ASHLAND";
+		case "TUNDRA" -> "TUNDRA";
+		case "GLACIER", "ICE", "SNOW" -> "GLACIER";
+		case "MARSH", "SWAMP", "FEN" -> "MARSH";
+		case "MOOR", "HEATH" -> "MOOR";
+		case "SAVANNAH", "SAVANNA" -> "SAVANNAH";
+		case "STEPPE" -> "STEPPE";
+		case "JUNGLE", "RAINFOREST" -> "JUNGLE";
+		default -> "GRASS";
+		};
+	}
+
 	/**
-	 * Deterministic, non-blocking roadside trees/bushes/boulders matching local biome geography.
+	 * Deterministic, non-blocking roadside props matching local overland biome geography (including
+	 * biome-appropriate prop finishes and variants).
 	 */
 	private static List<Map<String, Object>> roadsideDecor(
-		double ox, double oy, List<Map<String, Object>> roads, double roadWidth, List<Map<String, Object>> features) {
+		double ox, double oy, List<Map<String, Object>> roads, double roadWidth, List<Map<String, Object>> features,
+		String defaultBiome) {
 		var decor = new ArrayList<Map<String, Object>>();
 		double roadClearance = roadWidth * 0.5 + 7.5;
 		int idx = 0;
@@ -1123,13 +1134,16 @@ public final class TravelJourneyService {
 					continue;
 				if (nearRoad(lx, ly, roads, roadClearance))
 					continue;
-				String biome = roadsideBiome(lx, ly, features);
+				String biome = roadsideBiome(lx, ly, features, defaultBiome);
 				if ("WATER".equals(biome))
 					continue;
 				double roll = hash01(wxCell * 41 + 19, wyCell * 53 + 23);
 				String prop = null;
+				String variant = null;
+				String finish = null;
 				double size = 0;
-				if ("FOREST".equals(biome)) {
+				switch (biome) {
+				case "FOREST" -> {
 					if (roll < 0.42) {
 						prop = "tree";
 						size = 8.5 + hash01(wxCell, wyCell + 9) * 3.5;
@@ -1143,7 +1157,111 @@ public final class TravelJourneyService {
 						prop = "stump";
 						size = 2.4;
 					}
-				} else if ("HILL".equals(biome)) {
+				}
+				case "JUNGLE" -> {
+					if (roll < 0.46) {
+						prop = "tree";
+						variant = "PALM";
+						size = 8.5 + hash01(wxCell, wyCell + 9) * 3.5;
+					} else if (roll < 0.76) {
+						prop = "tree";
+						size = 9.0 + hash01(wxCell + 5, wyCell) * 3.0;
+					} else if (roll < 0.92) {
+						prop = "bush";
+						size = 4.0 + hash01(wxCell + 2, wyCell + 2) * 2.0;
+					}
+				}
+				case "DESERT" -> {
+					if (roll < 0.24) {
+						prop = "boulder";
+						finish = "SANDSTONE";
+						size = 4.0 + hash01(wxCell, wyCell + 4) * 2.6;
+					} else if (roll < 0.34) {
+						prop = "tree";
+						variant = "DEAD";
+						size = 5.5 + hash01(wxCell + 3, wyCell) * 2.0;
+					}
+				}
+				case "BADLANDS" -> {
+					if (roll < 0.32) {
+						prop = "boulder";
+						finish = "SANDSTONE";
+						size = 4.5 + hash01(wxCell, wyCell + 4) * 2.8;
+					} else if (roll < 0.46) {
+						prop = "tree";
+						variant = "DEAD";
+						size = 6.0;
+					} else if (roll < 0.56) {
+						prop = "cracks";
+						size = 4.5;
+					}
+				}
+				case "ASHLAND" -> {
+					if (roll < 0.30) {
+						prop = "boulder";
+						finish = "BASALT";
+						size = 4.2 + hash01(wxCell, wyCell + 4) * 2.5;
+					} else if (roll < 0.46) {
+						prop = "tree";
+						variant = "DEAD";
+						size = 6.5;
+					} else if (roll < 0.60) {
+						prop = "scorch_mark";
+						size = 4.5;
+					}
+				}
+				case "TUNDRA" -> {
+					if (roll < 0.28) {
+						prop = "pine_tree";
+						variant = "SNOWY";
+						size = 7.0 + hash01(wxCell + 5, wyCell) * 2.5;
+					} else if (roll < 0.46) {
+						prop = "boulder";
+						finish = "GRANITE";
+						size = 4.0 + hash01(wxCell, wyCell + 4) * 2.2;
+					} else if (roll < 0.54) {
+						prop = "tree";
+						variant = "DEAD";
+						size = 5.5;
+					}
+				}
+				case "GLACIER" -> {
+					if (roll < 0.26) {
+						prop = "boulder";
+						finish = "GRANITE";
+						size = 4.2 + hash01(wxCell, wyCell + 4) * 2.4;
+					} else if (roll < 0.42) {
+						prop = "cracks";
+						size = 5.0;
+					}
+				}
+				case "MARSH" -> {
+					if (roll < 0.26) {
+						prop = "puddle";
+						size = 5.5 + hash01(wxCell, wyCell + 4) * 2.5;
+					} else if (roll < 0.50) {
+						prop = "bush";
+						size = 3.5 + hash01(wxCell + 2, wyCell + 2) * 1.8;
+					} else if (roll < 0.64) {
+						prop = "tree";
+						variant = roll < 0.58 ? "WILLOW" : "DEAD";
+						size = 8.0;
+					}
+				}
+				case "SAVANNAH", "STEPPE", "MOOR" -> {
+					if (roll < 0.16) {
+						prop = "tree";
+						variant = "SAVANNAH".equals(biome) ? "AUTUMN" : "DEAD";
+						size = 7.5 + hash01(wxCell, wyCell + 7) * 2.5;
+					} else if (roll < 0.34) {
+						prop = "bush";
+						size = 3.2 + hash01(wxCell + 1, wyCell + 3) * 1.5;
+					} else if (roll < 0.48) {
+						prop = "boulder";
+						size = 3.8 + hash01(wxCell + 8, wyCell) * 1.8;
+					}
+				}
+				case "HILL" -> {
 					if (roll < 0.34) {
 						prop = "boulder";
 						size = 4.0 + hash01(wxCell, wyCell + 4) * 2.5;
@@ -1154,7 +1272,8 @@ public final class TravelJourneyService {
 						prop = "pine_tree";
 						size = 7.0;
 					}
-				} else {
+				}
+				default -> {
 					if (roll < 0.18) {
 						prop = "tree";
 						size = 8.0 + hash01(wxCell, wyCell + 7) * 3.0;
@@ -1166,10 +1285,17 @@ public final class TravelJourneyService {
 						size = 3.8 + hash01(wxCell + 8, wyCell) * 1.8;
 					}
 				}
+				}
 				if (prop != null) {
 					var item = new LinkedHashMap<String, Object>();
 					item.put("key", "roadside-" + (++idx));
 					item.put("prop", prop);
+					if (variant != null) {
+						item.put("variant", variant);
+					}
+					if (finish != null) {
+						item.put("finish", finish);
+					}
 					item.put("position_ft", List.of(Math.round(lx * 12) / 12.0, Math.round(ly * 12) / 12.0));
 					item.put("width_ft", Math.round(size * 12) / 12.0);
 					item.put("height_ft", Math.round(size * 12) / 12.0);
@@ -1196,20 +1322,41 @@ public final class TravelJourneyService {
 		return false;
 	}
 
-	private static String roadsideBiome(double x, double y, List<Map<String, Object>> features) {
+	private static String roadsideBiome(double x, double y, List<Map<String, Object>> features, String defaultBiome) {
 		for (Map<String, Object> f : features) {
 			List<List<Double>> poly = coordinates(f.get("polygon_ft"));
 			if (poly.size() < 3 || !pointInPolygon(poly, x, y))
 				continue;
-			String kind = String.valueOf(f.getOrDefault("kind", "")).toUpperCase(Locale.ROOT);
+			String kind = String.valueOf(f.getOrDefault("material", f.getOrDefault("kind", "")))
+					.toUpperCase(Locale.ROOT);
 			if (kind.contains("WATER") || kind.contains("LAKE") || kind.contains("RIVER"))
 				return "WATER";
-			if (kind.contains("FOREST"))
+			if (kind.contains("JUNGLE") || kind.contains("RAINFOREST"))
+				return "JUNGLE";
+			if (kind.contains("FOREST") || kind.contains("WOOD"))
 				return "FOREST";
+			if (kind.contains("MARSH") || kind.contains("SWAMP") || kind.contains("FEN"))
+				return "MARSH";
+			if (kind.contains("DESERT") || kind.contains("SAND"))
+				return "DESERT";
+			if (kind.contains("BADLANDS"))
+				return "BADLANDS";
+			if (kind.contains("ASH"))
+				return "ASHLAND";
+			if (kind.contains("GLACIER") || kind.contains("ICE"))
+				return "GLACIER";
+			if (kind.contains("TUNDRA") || kind.contains("SNOW"))
+				return "TUNDRA";
+			if (kind.contains("SAVANNA"))
+				return "SAVANNAH";
+			if (kind.contains("STEPPE"))
+				return "STEPPE";
+			if (kind.contains("MOOR") || kind.contains("HEATH"))
+				return "MOOR";
 			if (kind.contains("HILL") || kind.contains("MOUNTAIN"))
 				return "HILL";
 		}
-		return "GRASS";
+		return defaultBiome == null ? "GRASS" : defaultBiome;
 	}
 
 	private static boolean pointInPolygon(List<List<Double>> poly, double x, double y) {

@@ -197,15 +197,19 @@ class Run10TravelTest {
 			try (Engine e = engine(tempDb("run10-contact-physical-progress-" + stepBack))) {
 				String campaign = ready(e), home = location(e, "character:1"), mine = mine(e, campaign, home),
 						road = road(e);
-				var region = e.maps().begin(op(), campaign, "REGION",
-						map("name", "Physical road", "geometry", map("bounds_ft", List.of(0, 0, 20000, 20000)), "rooms",
-								List.of(map("key", "home", "location_ref", home, "point_ft", List.of(1000, 1000)),
-										map("key", "mine", "location_ref", mine, "point_ft", List.of(17000, 1000))),
-								"connections",
-								List.of(map("key", "road", "from", "home", "to", "mine", "connection_ref", road)),
-								"features", List.of(map("key", "road", "kind", "ROAD", "graph_ref", "road", "path_ft",
-										List.of(List.of(1000, 1000), List.of(17000, 1000))))));
-				e.maps().publish(op(), campaign, region.get("preparation").toString(), null);
+				String sheet = (String) e.worldMaps()
+						.sheet(op(), campaign,
+								map("location_ref", home, "scale", "LOCAL", "unit", "FOOT", "origin", "Zero", "extent",
+										map("west", 0, "east", 20000, "south", 0, "north", 20000), "status", "LIVE"))
+						.get("sheet");
+				e.worldMaps().put(op(), campaign,
+						map("sheet", sheet, "elements",
+								List.of(map("key", "home", "kind", "TOWN", "name", "Home", "location_ref", home, "at",
+										List.of(1000, 1000), "origin", "ESTABLISHED"),
+										map("key", "mine", "kind", "LANDMARK", "name", "Mine", "location_ref", mine,
+												"at", List.of(17000, 1000), "origin", "ESTABLISHED"),
+										map("key", "road", "kind", "ROAD", "connection_ref", road, "curve", "STRAIGHT",
+												"origin", "ESTABLISHED", "via", List.of("home", "mine")))));
 				journeys(e).defineRisk(op(), campaign, road,
 						map("authored_at_fraction", .5, "frequency_seconds", 3600, "chance_percent", 0));
 				var departure = e.world().move(op(), campaign, mine, null, false, null, "Reach the fixed contact.");
@@ -247,14 +251,19 @@ class Run10TravelTest {
 		try (Engine e = engine(tempDb("run10-successive-contact-places"))) {
 			String campaign = ready(e), home = location(e, "character:1"), mine = mine(e, campaign, home),
 					road = road(e);
-			var region = e.maps().begin(op(), campaign, "REGION", map("name", "Successive road positions", "geometry",
-					map("bounds_ft", List.of(0, 0, 20000, 20000)), "rooms",
-					List.of(map("key", "home", "location_ref", home, "point_ft", List.of(1000, 1000)),
-							map("key", "mine", "location_ref", mine, "point_ft", List.of(17000, 1000))),
-					"connections", List.of(map("key", "road", "from", "home", "to", "mine", "connection_ref", road)),
-					"features", List.of(map("key", "road", "kind", "ROAD", "graph_ref", "road", "path_ft",
-							List.of(List.of(1000, 1000), List.of(17000, 1000))))));
-			e.maps().publish(op(), campaign, region.get("preparation").toString(), null);
+			String sheet = (String) e.worldMaps()
+					.sheet(op(), campaign,
+							map("location_ref", home, "scale", "LOCAL", "unit", "FOOT", "origin", "Zero", "extent",
+									map("west", 0, "east", 20000, "south", 0, "north", 20000), "status", "LIVE"))
+					.get("sheet");
+			e.worldMaps().put(op(), campaign,
+					map("sheet", sheet, "elements",
+							List.of(map("key", "home", "kind", "TOWN", "name", "Home", "location_ref", home, "at",
+									List.of(1000, 1000), "origin", "ESTABLISHED"),
+									map("key", "mine", "kind", "LANDMARK", "name", "Mine", "location_ref", mine, "at",
+											List.of(17000, 1000), "origin", "ESTABLISHED"),
+									map("key", "road", "kind", "ROAD", "connection_ref", road, "curve", "STRAIGHT",
+											"origin", "ESTABLISHED", "via", List.of("home", "mine")))));
 			journeys(e).defineRisk(op(), campaign, road,
 					map("frequency_seconds", 60, "chance_percent", 100, "placement_method", "END"));
 			((ScriptedRollService) e.roller()).queue(1, 1);

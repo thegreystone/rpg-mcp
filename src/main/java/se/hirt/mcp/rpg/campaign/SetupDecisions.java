@@ -178,7 +178,9 @@ final class SetupDecisions {
 			out.add(Decision.of("adventure",
 					"Author the premise, the GM-only background truth, the opening location and the immediate goal.")
 					.recordedBy(SETUP_TOOL, SETUP_UPDATE, "params.changes.adventure").gmAuthored().surpriseMe()
-					.note("Optionally ask the player one framing question first (where the story opens); a player who chose to author gives the premise here."));
+					.note("Optionally ask the player one framing question first (where the story opens); a player who chose to author gives the premise here. "
+							+ "Pick a coherent hemisphere, latitude band and primary biome for the opening region: a typical 60-150 mile country sheet spans only ~1-2 degrees of latitude, "
+							+ "so keep one primary climate zone plus local coastal, elevation or rain-shadow transitions rather than packing contrasting latitude belts onto one map."));
 		}
 		if (out.isEmpty()) {
 			out.add(Decision

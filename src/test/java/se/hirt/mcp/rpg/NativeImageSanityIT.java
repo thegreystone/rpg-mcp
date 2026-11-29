@@ -83,6 +83,7 @@ class NativeImageSanityIT {
 			assertTrue(tools.contains("\"session\""), tools);
 			assertTrue(tools.contains("\"campaign_setup\""), tools);
 			assertTrue(tools.contains("\"render_map\""), tools);
+			assertTrue(tools.contains("\"world_map\""), tools);
 			assertTrue(tools.contains("\"patrols\""), tools);
 			assertTrue(tools.contains("\"character\""), tools);
 			assertTrue(tools.contains("\"restore_checkpoint\""), tools);
@@ -91,7 +92,7 @@ class NativeImageSanityIT {
 			assertTrue(!toolsResult.containsKey("nextCursor"),
 					"Desktop hosts must discover the complete tool surface on the first page");
 			List<?> toolDefs = (List<?>) toolsResult.get("tools");
-			assertTrue(toolDefs.size() == 24, "Expected 24 consolidated tools, got " + toolDefs.size());
+			assertTrue(toolDefs.size() == 25, "Expected 25 consolidated tools, got " + toolDefs.size());
 			for (Object definition : toolDefs) {
 				var tool = cast(definition);
 				for (var parameter : cast(cast(tool.get("inputSchema")).get("properties")).entrySet())
@@ -210,6 +211,82 @@ class NativeImageSanityIT {
 			Map<String, Object> party = call(stdin, stdout, 9, "character",
 					Map.of("action", "PARTY", "campaign", campaign));
 			assertTrue(Json.write(party.get("tactical_control")).contains("UNTIL_RELEASED"), party.toString());
+
+			// Exercise Phase 1 vector world_map end-to-end inside the native image:
+			// SCHEMA, SHEET, PUT, CHECK, DESCRIBE, render_map(sheet:N), and @ResourceTemplate SVG,
+			// confirming bit-for-bit identical SVG & PNG output and bundled font/license packaging.
+			Map<String, Object> schema = call(stdin, stdout, 40, "world_map", Map.of("action", "SCHEMA"));
+			assertTrue(Json.write(schema).contains("FOREST"), schema.toString());
+
+			String regionRef = (String) cast(published.get("references")).get("site");
+			assertNotNull(regionRef, "Expected site location reference from published fixture");
+			Map<String, Object> sheetAck = call(stdin, stdout, 42, "world_map", Map.of("action", "SHEET",
+					"operation_id", "native-sheet-create", "campaign", campaign, "params",
+					Map.of("location_ref", regionRef, "scale", "COUNTRY", "unit", "MILE", "origin", "Native Vale",
+							"extent", Map.of("west", -20, "east", 20, "south", -15, "north", 15), "title",
+							Map.of("text", "Native Vale", "position", "TOP_RIGHT"), "status", "LIVE")));
+			String sheetRef = (String) sheetAck.get("sheet");
+			call(stdin, stdout, 43, "world_map", Map.of("action", "PUT", "operation_id", "native-sheet-put", "campaign",
+					campaign, "params",
+					Map.of("sheet", sheetRef, "elements", List.of(
+							Map.of("key", "vale-town", "kind", "TOWN", "name", "Valeton", "at", List.of(0, 0), "origin",
+									"ESTABLISHED"),
+							Map.of("key", "vale-wood", "kind", "FOREST", "name", "Greenwood", "origin", "INVENTED",
+									"blob", Map.of("center", List.of(-8, 3), "size", List.of(12, 8))),
+							Map.of("key", "vale-altar", "kind", "LANDMARK", "name", "Altar of Dawn", "icon", "ALTAR",
+									"at", List.of(-8, 3), "origin", "ESTABLISHED")))));
+			Map<String, Object> checkAck = call(stdin, stdout, 44, "world_map",
+					Map.of("action", "CHECK", "campaign", campaign, "params", Map.of("sheet", sheetRef)));
+			assertTrue(((Number) checkAck.get("warn_count")).intValue() == 0, checkAck.toString());
+			Map<String, Object> descAck = call(stdin, stdout, 45, "world_map",
+					Map.of("action", "DESCRIBE", "campaign", campaign, "params", Map.of("sheet", sheetRef)));
+			assertTrue(String.valueOf(descAck.get("prose")).contains("Valeton"), descAck.toString());
+
+			send(stdin,
+					Json.write(Map.of("method", "tools/call", "params",
+							Map.of("name", "render_map", "arguments", Map.of("campaign", campaign, "map", sheetRef,
+									"audience", "PLAYER", "options", Map.of("format", "BOTH", "width_px", 512))),
+							"jsonrpc", "2.0", "id", 46)));
+			Map<String, Object> sheetRenderResp = Json.readMap(readResponse(stdout, 20000));
+			Map<String, Object> sheetRendered = cast(sheetRenderResp.get("result"));
+			assertTrue(!Boolean.TRUE.equals(sheetRendered.get("isError")), sheetRenderResp.toString());
+			List<?> sheetContent = (List<?>) sheetRendered.get("content");
+			Map<String, Object> sheetTextWrap = cast(
+					Json.readMap((String) cast(sheetContent.getFirst()).get("text")).get("result"));
+			Map<String, Object> sheetPngPart = sheetContent.stream().map(NativeImageSanityIT::cast)
+					.filter(v -> "image".equals(v.get("type"))).findFirst().orElseThrow();
+			byte[] sheetPngBytes = java.util.Base64.getDecoder().decode((String) sheetPngPart.get("data"));
+			assertTrue(sheetPngBytes.length > 8 && sheetPngBytes[0] == (byte) 137 && sheetPngBytes[1] == 80,
+					"Native world_map render must return valid PNG");
+			String svgUri = (String) cast(sheetTextWrap.get("svg")).get("uri");
+			assertNotNull(svgUri, "Default sheet render must include MCP SVG resource URI");
+			String exportedSvg = Files.readString(Path.of((String) cast(sheetTextWrap.get("svg")).get("path")),
+					StandardCharsets.UTF_8);
+
+			// Read live SVG via @ResourceTemplate and verify byte-identical match with exported file
+			send(stdin, Json.write(
+					Map.of("method", "resources/read", "params", Map.of("uri", svgUri), "jsonrpc", "2.0", "id", 47)));
+			String resLine = readResponse(stdout, 20000);
+			assertNotNull(resLine, "No resources/read response for " + svgUri);
+			Map<String, Object> resResp = Json.readMap(resLine);
+			List<?> resContents = (List<?>) cast(resResp.get("result")).get("contents");
+			String resourceSvg = (String) cast(resContents.getFirst()).get("text");
+			assertTrue(exportedSvg.equals(resourceSvg), "Resource template SVG diverged from exported file SVG");
+			assertTrue(resourceSvg.contains("Valeton") && resourceSvg.contains("s-icon-altar")
+					&& !resourceSvg.contains("<text"), "Expected outlined SVG with labels and altar symbol");
+
+			// Verify native SVG determinism against the JVM engine reading the exact same SQLite DB
+			try (Engine jvmEngine = new Engine(dataDir.resolve("rpg.db"), null, "native-it")) {
+				String jvmSvg = jvmEngine.worldMaps().renderSheetSvgResource(campaign, sheetRef, "player");
+				assertTrue(
+						Json.hashBytes(jvmSvg.getBytes(StandardCharsets.UTF_8))
+								.equals(Json.hashBytes(resourceSvg.getBytes(StandardCharsets.UTF_8))),
+						"Native sheet SVG hash diverged from JVM");
+				var jvmRender = jvmEngine.worldMaps().renderSheet(campaign, sheetRef, "PLAYER", null,
+						Map.of("format", "PNG", "width_px", 512), true);
+				assertTrue(Json.hashBytes(jvmRender.png()).equals(Json.hashBytes(sheetPngBytes)),
+						"Native sheet PNG hash diverged from JVM");
+			}
 		} finally {
 			process.destroyForcibly();
 			process.waitFor();
