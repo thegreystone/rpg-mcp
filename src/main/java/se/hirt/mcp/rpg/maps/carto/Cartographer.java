@@ -56,6 +56,7 @@ import se.hirt.mcp.rpg.maps.carto.SettlementFabric.HouseShape;
 import se.hirt.mcp.rpg.maps.carto.SettlementFabric.RiverInput;
 import se.hirt.mcp.rpg.maps.carto.SettlementFabric.StreetInput;
 import se.hirt.mcp.rpg.maps.carto.SettlementFabric.SuburbRoadInput;
+import se.hirt.mcp.rpg.maps.carto.SettlementFabric.WallInput;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -1002,7 +1003,7 @@ public final class Cartographer {
 		}
 		dl.group("land-base", "LAND", 0, "", landBasePrims);
 
-		// Layer 1b: Enclosed settlement/manor ground tint inside primary closed wall (drawn beneath rivers/lakes/sea)
+		// Layer 1b: Enclosed settlement/manor ground tint inside closed walls (drawn beneath rivers/lakes/sea)
 		if (hasSettlementElements) {
 			for (ElementModel w : walls) {
 				if (w.closed) {
@@ -1012,7 +1013,6 @@ public final class Cartographer {
 								? CartoStyle.TOWN_INTERIOR_FILL : CartoStyle.MANOR_INTERIOR_FILL;
 						dl.group(w.key + "-interior", "WALL_INTERIOR", w.rank, "",
 								List.of(new Fill(PathData.polyline(xf.toScreen(poly), true), interiorRgb, 1.0, false)));
-						break;
 					}
 				}
 			}
@@ -1492,7 +1492,7 @@ public final class Cartographer {
 	private static String describeAlong(ResolvedSheet rs, ElementModel line, List<ElementModel> visible) {
 		double totalUnits = CartoGeometry
 				.roundUnit(rs.unit.fromFeet(CartoGeometry.polylineLength(line.curveFt, false)));
-		String unitName = rs.unit.name().toLowerCase(Locale.ROOT) + (Math.abs(totalUnits - 1.0) > 1e-6 ? "s" : "");
+		String unitName = CartoStyle.unitLabel(rs.unit, totalUnits);
 		double tolFt = Math.max(5280.0 * 1.5, Math.max(rs.extentFt.width(), rs.extentFt.height()) * 0.03);
 
 		record Stop(double frac, ElementModel model) {
@@ -1520,7 +1520,8 @@ public final class Cartographer {
 				Stop s = stops.get(i);
 				if (i > 0) {
 					double legU = CartoGeometry.roundUnit(totalUnits * (s.frac - stops.get(i - 1).frac));
-					sb.append(" -> ").append(legU).append(' ').append(unitName).append(" to ");
+					sb.append(" -> ").append(legU).append(' ').append(CartoStyle.unitLabel(rs.unit, legU))
+							.append(" to ");
 				}
 				sb.append(s.model.displayName()).append(" (").append(s.model.kind.toLowerCase(Locale.ROOT)).append(')');
 			}
@@ -1588,8 +1589,8 @@ public final class Cartographer {
 			}
 		}
 		StringBuilder sb = new StringBuilder();
-		sb.append(wU).append(" by ").append(hU).append(' ').append(rs.unit.name().toLowerCase(Locale.ROOT))
-				.append("s, north up. ").append(inView.size()).append(" visible elements in view.");
+		sb.append(wU).append(" by ").append(hU).append(' ').append(CartoStyle.unitLabel(rs.unit, hU))
+				.append(", north up. ").append(inView.size()).append(" visible elements in view.");
 		for (var e : byQuad.entrySet()) {
 			if (!e.getValue().isEmpty()) {
 				sb.append(' ').append(e.getKey()).append(": ").append(String.join(", ", e.getValue())).append('.');
@@ -1635,15 +1636,14 @@ public final class Cartographer {
 			}
 		}
 		StringBuilder sb = new StringBuilder();
-		sb.append(wU).append(" by ").append(hU).append(' ').append(rs.unit.name().toLowerCase(Locale.ROOT));
+		sb.append(wU).append(" by ").append(hU).append(' ').append(CartoStyle.unitLabel(rs.unit, hU))
+				.append(", north up. ");
 		if (!buildings.isEmpty() || !districts.isEmpty()) {
-			sb.append("s, north up. ").append(buildings.size()).append(" buildings, ").append(districts.size())
-					.append(" districts, ").append(rivers.size()).append(" rivers, ").append(roads.size())
-					.append(" roads.");
+			sb.append(buildings.size()).append(" buildings, ").append(districts.size()).append(" districts, ")
+					.append(rivers.size()).append(" rivers, ").append(roads.size()).append(" roads.");
 		} else {
-			sb.append("s, north up. ").append(places.size()).append(" places, ").append(covers.size())
-					.append(" cover areas, ").append(rivers.size()).append(" rivers, ").append(roads.size())
-					.append(" roads.");
+			sb.append(places.size()).append(" places, ").append(covers.size()).append(" cover areas, ")
+					.append(rivers.size()).append(" rivers, ").append(roads.size()).append(" roads.");
 		}
 		for (var e : quads.entrySet()) {
 			if (!e.getValue().isEmpty()) {
@@ -1722,13 +1722,14 @@ public final class Cartographer {
 		Map<String, double[]> symbolRadiusByKey, List<RectBox> reservedBoxes) {
 
 		double ftPerPx = xf.feetPerRefPx();
-		double[][] primaryWallPolyFt = null;
+		List<WallInput> fabricWalls = new ArrayList<>();
+		List<double[][]> closedWallPolysFt = new ArrayList<>();
 		for (ElementModel w : walls) {
-			if (w.closed) {
-				double[][] poly = drawnGeomFt.getOrDefault(w.key, w.curveFt);
-				if (poly != null && poly.length >= 3) {
-					primaryWallPolyFt = poly;
-					break;
+			double[][] poly = drawnGeomFt.getOrDefault(w.key, w.curveFt);
+			if (poly != null && poly.length >= 2) {
+				fabricWalls.add(new WallInput(poly, w.closed));
+				if (w.closed && poly.length >= 3) {
+					closedWallPolysFt.add(poly);
 				}
 			}
 		}
@@ -2084,19 +2085,19 @@ public final class Cartographer {
 				}
 			}
 		}
-		if ((primaryWallPolyFt != null || !districtInputs.isEmpty())
+		if ((!closedWallPolysFt.isEmpty() || !districtInputs.isEmpty())
 				&& (rs.scale == Scale.SETTLEMENT || !districtInputs.isEmpty())) {
 			List<SuburbRoadInput> suburbRoads = collectSuburbRoads(roads, gates, drawnGeomFt);
-			FabricResult fr = SettlementFabric.generate(primaryWallPolyFt, fabricStreets, districtInputs, suburbRoads,
+			FabricResult fr = SettlementFabric.generate(fabricWalls, fabricStreets, districtInputs, suburbRoads,
 					blockedPolysFt, hardBuildingPolysFt, wideRivers, lakePolysFt, drawnSea);
 			generatedHouses = fr.houses();
 			fabricCapped = fr.capped();
 
 			// Render lush walled backyard gardens & shade trees inside open urban block interiors
 			if (!gardenDistricts.isEmpty() && !generatedHouses.isEmpty()) {
-				renderDistrictBlockGardens(dl, primaryWallPolyFt, gardenDistricts, drawnGeomFt, fabricStreets,
-						blockedPolysFt, hardBuildingPolysFt, generatedHouses, wideRivers, lakePolysFt, drawnSea, xf,
-						ftPerPx, viewFt);
+				renderDistrictBlockGardens(dl, fabricWalls, closedWallPolysFt, gardenDistricts, drawnGeomFt,
+						fabricStreets, blockedPolysFt, hardBuildingPolysFt, generatedHouses, wideRivers, lakePolysFt,
+						drawnSea, xf, ftPerPx, viewFt);
 			}
 
 			if (!generatedHouses.isEmpty()) {
@@ -2258,14 +2259,75 @@ public final class Cartographer {
 		}
 
 		// 8i. Fortified WALLs, circular bastion towers & oriented GATE portals (world-space relative scale!)
-		List<double[]> gateScreenPts = new ArrayList<>();
-		for (ElementModel g : gates) {
-			if (g.atFt != null) {
-				gateScreenPts.add(new double[] {xf.toScreenX(g.atFt[0]), xf.toScreenY(g.atFt[1])});
-			}
-		}
 		double towerScale = clamp((36.0 / ftPerPx) / 14.0, 0.62, 1.55);
 		double gateScale = clamp((52.0 / ftPerPx) / 20.0, 0.68, 1.55);
+		record ProjectedGate(ElementModel model, double gx, double gy, double angDeg) {
+		}
+		List<ProjectedGate> projectedGates = new ArrayList<>(gates.size());
+		List<double[]> gateScreenPts = new ArrayList<>(gates.size());
+		for (ElementModel g : gates) {
+			if (g.atFt == null) {
+				continue;
+			}
+			ElementModel targetWall = null;
+			if (g.props.get("wall") instanceof String wk && !wk.isBlank()) {
+				for (ElementModel w : walls) {
+					if (wk.equals(w.key)) {
+						targetWall = w;
+						break;
+					}
+				}
+			}
+			if (targetWall == null && !walls.isEmpty()) {
+				double bestWallDist = Double.POSITIVE_INFINITY;
+				for (ElementModel w : walls) {
+					double[][] candFt = drawnGeomFt.getOrDefault(w.key, w.curveFt);
+					if (candFt != null && candFt.length >= 2) {
+						double d = CartoGeometry.distanceToPolyline(g.atFt[0], g.atFt[1], candFt, w.closed);
+						if (d < bestWallDist) {
+							bestWallDist = d;
+							targetWall = w;
+						}
+					}
+				}
+			}
+			double gx = xf.toScreenX(g.atFt[0]);
+			double gy = xf.toScreenY(g.atFt[1]);
+			double angDeg = 0.0;
+			if (targetWall != null) {
+				double[][] wFt = drawnGeomFt.getOrDefault(targetWall.key, targetWall.curveFt);
+				if (wFt != null && wFt.length >= 2) {
+					double[][] wSc = xf.toScreen(wFt);
+					var proj = CartoGeometry.projectOntoPolyline(g.atFt[0], g.atFt[1], wFt, targetWall.closed);
+					gx = xf.toScreenX(proj.x());
+					gy = xf.toScreenY(proj.y());
+					int seg = Math.max(0, Math.min(wSc.length - 1, proj.segmentIndex()));
+					int nextSeg = targetWall.closed ? (seg + 1) % wSc.length : Math.min(wSc.length - 1, seg + 1);
+					int nearVert = -1;
+					double bestVertFt = 2.0;
+					for (int cand : new int[] {seg, nextSeg}) {
+						double dv = StrictMath.hypot(wFt[cand][0] - proj.x(), wFt[cand][1] - proj.y());
+						if (dv <= bestVertFt) {
+							bestVertFt = dv;
+							nearVert = cand;
+						}
+					}
+					if (nearVert >= 0) {
+						double[] prev = targetWall.closed ? wSc[(nearVert - 1 + wSc.length) % wSc.length]
+								: wSc[Math.max(0, nearVert - 1)];
+						double[] next = targetWall.closed ? wSc[(nearVert + 1) % wSc.length]
+								: wSc[Math.min(wSc.length - 1, nearVert + 1)];
+						angDeg = CartoMath.radToDeg(StrictMath.atan2(next[1] - prev[1], next[0] - prev[0]));
+					} else {
+						double[] a = wSc[seg];
+						double[] b = wSc[nextSeg];
+						angDeg = CartoMath.radToDeg(StrictMath.atan2(b[1] - a[1], b[0] - a[0]));
+					}
+				}
+			}
+			projectedGates.add(new ProjectedGate(g, gx, gy, angDeg));
+			gateScreenPts.add(new double[] {gx, gy});
+		}
 		for (ElementModel w : walls) {
 			double[][] ptsFt = drawnGeomFt.getOrDefault(w.key, w.curveFt);
 			if (ptsFt == null || ptsFt.length < 2) {
@@ -2318,49 +2380,12 @@ public final class Cartographer {
 			}
 			dl.group(w.key, w.kind, w.rank, w.displayName(), wPrims);
 		}
-		for (ElementModel g : gates) {
-			if (g.atFt == null) {
-				continue;
-			}
-			ElementModel targetWall = null;
-			if (g.props.get("wall") instanceof String wk) {
-				for (ElementModel w : walls) {
-					if (wk.equals(w.key)) {
-						targetWall = w;
-						break;
-					}
-				}
-			}
-			if (targetWall == null && !walls.isEmpty()) {
-				targetWall = walls.get(0);
-			}
-			double gx = xf.toScreenX(g.atFt[0]);
-			double gy = xf.toScreenY(g.atFt[1]);
-			double angDeg = 0.0;
-			if (targetWall != null) {
-				double[][] wFt = drawnGeomFt.getOrDefault(targetWall.key, targetWall.curveFt);
-				if (wFt != null && wFt.length >= 2) {
-					double[][] wSc = xf.toScreen(wFt);
-					int bestIdx = 0;
-					double bestD = Double.POSITIVE_INFINITY;
-					for (int i = 0; i < wSc.length; i++) {
-						double d = StrictMath.hypot(wSc[i][0] - gx, wSc[i][1] - gy);
-						if (d < bestD) {
-							bestD = d;
-							bestIdx = i;
-						}
-					}
-					gx = wSc[bestIdx][0];
-					gy = wSc[bestIdx][1];
-					double[] prev = targetWall.closed ? wSc[(bestIdx - 1 + wSc.length) % wSc.length]
-							: wSc[Math.max(0, bestIdx - 1)];
-					double[] next = targetWall.closed ? wSc[(bestIdx + 1) % wSc.length]
-							: wSc[Math.min(wSc.length - 1, bestIdx + 1)];
-					angDeg = CartoMath.radToDeg(StrictMath.atan2(next[1] - prev[1], next[0] - prev[0]));
-				}
-			}
+		for (ProjectedGate pg : projectedGates) {
+			ElementModel g = pg.model();
+			double gx = pg.gx();
+			double gy = pg.gy();
 			dl.group(g.key, g.kind, g.rank, g.displayName(),
-					List.of(new Stamp("wall-gate", gx, gy, gateScale, angDeg)));
+					List.of(new Stamp("wall-gate", gx, gy, gateScale, pg.angDeg())));
 			double gHit = 9.0 * gateScale + 2.0;
 			symbolRadiusByKey.put(g.key, new double[] {gx, gy, gHit});
 			reservedBoxes.add(new RectBox(gx - gHit, gy - gHit, gx + gHit, gy + gHit));
@@ -2400,10 +2425,11 @@ public final class Cartographer {
 	}
 
 	private static void renderDistrictBlockGardens(
-		DrawingList.Builder dl, double[][] wallPolyFt, List<ElementModel> gardenDistricts,
-		Map<String, double[][]> drawnGeomFt, List<StreetInput> fabricStreets, List<double[][]> blockedPolysFt,
-		List<double[][]> hardBuildingPolysFt, List<GeneratedHouse> generatedHouses, List<RiverInput> wideRivers,
-		List<double[][]> lakePolysFt, SeaGeometry drawnSea, CanvasTransform xf, double ftPerPx, ExtentFt viewFt) {
+		DrawingList.Builder dl, List<WallInput> fabricWalls, List<double[][]> closedWallPolysFt,
+		List<ElementModel> gardenDistricts, Map<String, double[][]> drawnGeomFt, List<StreetInput> fabricStreets,
+		List<double[][]> blockedPolysFt, List<double[][]> hardBuildingPolysFt, List<GeneratedHouse> generatedHouses,
+		List<RiverInput> wideRivers, List<double[][]> lakePolysFt, SeaGeometry drawnSea, CanvasTransform xf,
+		double ftPerPx, ExtentFt viewFt) {
 		// Spatial bucket of generated houses for fast O(1) backyard pocket checks
 		double hCell = 72.0;
 		Map<Long, List<GeneratedHouse>> hGrid = new LinkedHashMap<>();
@@ -2421,6 +2447,8 @@ public final class Cartographer {
 			if (polyFt == null || polyFt.length < 3) {
 				continue;
 			}
+			double[] dPole = CartoGeometry.poleOfInaccessibility(polyFt);
+			double[][] encWall = SettlementFabric.smallestEnclosingWall(dPole[0], dPole[1], closedWallPolysFt);
 			for (LatticePoint lp : CartoGeometry.lattice(polyFt, ftPerPx, spPx,
 					CartoMath.hashString("backlot:" + d.key), 0.30)) {
 				double xFt = lp.xFt();
@@ -2431,8 +2459,25 @@ public final class Cartographer {
 				if (CartoMath.unitDouble(CartoMath.mix64(lp.seed() ^ 5L)) > 0.52) {
 					continue;
 				}
-				if (wallPolyFt != null && (!CartoGeometry.pointInPolygon(xFt, yFt, wallPolyFt)
-						|| CartoGeometry.distanceToPolyline(xFt, yFt, wallPolyFt, true) < 28.0)) {
+				if (encWall != null && !CartoGeometry.pointInPolygon(xFt, yFt, encWall)) {
+					continue;
+				}
+				boolean wallBlocked = false;
+				for (double[][] cw : closedWallPolysFt) {
+					if (cw != encWall && CartoGeometry.pointInPolygon(xFt, yFt, cw)) {
+						wallBlocked = true;
+						break;
+					}
+				}
+				if (!wallBlocked) {
+					for (WallInput w : fabricWalls) {
+						if (CartoGeometry.distanceToPolyline(xFt, yFt, w.curveFt(), w.closed()) < 28.0) {
+							wallBlocked = true;
+							break;
+						}
+					}
+				}
+				if (wallBlocked) {
 					continue;
 				}
 				if (drawnSea != null && drawnSea.isSea(xFt, yFt)) {
@@ -4638,6 +4683,8 @@ public final class Cartographer {
 			boolean isSettlementArea = "DISTRICT".equals(m.kind) || "PRECINCT".equals(m.kind) || "SQUARE".equals(m.kind)
 					|| "GREEN".equals(m.kind) || "GARDEN".equals(m.kind) || "CEMETERY".equals(m.kind)
 					|| "ORCHARD".equals(m.kind);
+			boolean isCivicSpace = "SQUARE".equals(m.kind) || "GREEN".equals(m.kind) || "GARDEN".equals(m.kind)
+					|| "PRECINCT".equals(m.kind) || "CEMETERY".equals(m.kind);
 			boolean isAreaLabel = !"BORDER".equals(m.kind) && (m.kindSpec.kindClass() == KindClass.COVER
 					|| m.kindSpec.kindClass() == KindClass.RELIEF || m.kindSpec.kindClass() == KindClass.NAME_ONLY
 					|| "LAKE".equals(m.kind) || "ISLAND".equals(m.kind) || isSettlementArea);
@@ -4651,7 +4698,8 @@ public final class Cartographer {
 			}
 			boolean isWater = "LAKE".equals(m.kind) || Boolean.TRUE.equals(m.props.get("water"));
 			String text = isWater ? rawText : rawText.toUpperCase(Locale.ROOT);
-			double size = m.label.get("size") instanceof Number n ? n.doubleValue()
+			boolean explicitSize = m.label.get("size") instanceof Number;
+			double size = explicitSize ? ((Number) m.label.get("size")).doubleValue()
 					: (isWater ? 12.0 : isSettlementArea ? 10.6 : 11.5);
 			double track = isWater ? 0.6 : isSettlementArea ? 1.8 : 2.2;
 			int color = isWater ? CartoSymbols.WATER_LABEL : ("FOREST".equals(m.kind) || "MARSH".equals(m.kind)
@@ -4672,6 +4720,7 @@ public final class Cartographer {
 			double lx;
 			double ly;
 			boolean explicitAt = false;
+			double[] polyScreenBounds = null;
 			if (m.label.get("at_ft") instanceof List<?> pt && pt.size() == 2 && pt.get(0) instanceof Number ax
 					&& pt.get(1) instanceof Number ay) {
 				lx = xf.toScreenX(ax.doubleValue());
@@ -4690,12 +4739,26 @@ public final class Cartographer {
 				double polyW = (bbFt[2] - bbFt[0]) / xf.feetPerRefPx();
 				double polyH = (bbFt[3] - bbFt[1]) / xf.feetPerRefPx();
 				double textW = font.measureWidth(text, isWater, size, track);
-				if (Math.max(polyW, polyH) < Math.min(textW * 0.60, 48.0)) {
-					continue;
+				double baseMinSpan = Math.min(textW * 0.60, 48.0);
+				if (Math.max(polyW, polyH) < baseMinSpan) {
+					if (isCivicSpace && Math.max(polyW, polyH) >= 12.0) {
+						if (!explicitSize) {
+							size = 9.0;
+							track = 1.0;
+						}
+					} else {
+						if (isSettlementArea) {
+							recordDroppedAreaLabel(m, rawText, droppedLabels, findings,
+									"Label '" + rawText + "' was dropped because the area is too small at this scale.");
+						}
+						continue;
+					}
 				}
 				double[] pole = CartoGeometry.poleOfInaccessibility(poly);
 				lx = xf.toScreenX(pole[0]);
 				ly = xf.toScreenY(pole[1]);
+				polyScreenBounds = new double[] {xf.toScreenX(bbFt[0]), xf.toScreenY(bbFt[3]), xf.toScreenX(bbFt[2]),
+						xf.toScreenY(bbFt[1])};
 			}
 			if (lx < minX || lx > maxX || ly < minY || ly > maxY) {
 				continue;
@@ -4710,7 +4773,44 @@ public final class Cartographer {
 				}
 				RectBox areaBox = labelBox(lx, ly, tw, size * 0.95, Align.CENTER);
 				if (overlapsAny(areaBox, reserved)) {
-					continue;
+					RectBox altBox = null;
+					if (isSettlementArea && polyScreenBounds != null) {
+						if (isCivicSpace && !explicitSize && size > 9.0) {
+							size = 9.0;
+							track = 1.0;
+							tw = font.measureWidth(text, isWater, size, track);
+						}
+						double bx0 = polyScreenBounds[0];
+						double by0 = polyScreenBounds[1];
+						double bx1 = polyScreenBounds[2];
+						double by1 = polyScreenBounds[3];
+						double h = size * 0.95;
+						double spanY = Math.max(12.0, by1 - by0);
+						double[][] cands = {{lx, ly}, {lx, by0 + spanY * 0.25 + h * 0.35},
+								{lx, by0 + spanY * 0.75 + h * 0.35}, {lx, by0 + h + 2.0}, {lx, by1 - 2.0},
+								{lx, by0 - 3.5}, {lx, by1 + h + 3.5}, {0.5 * (bx0 + bx1) - tw * 0.35, ly},
+								{0.5 * (bx0 + bx1) + tw * 0.35, ly}};
+						for (double[] c : cands) {
+							double cx = (maxX - minX > tw + 8.0)
+									? clamp(c[0], minX + tw * 0.5 + 4.0, maxX - tw * 0.5 - 4.0) : c[0];
+							double cy = (maxY - minY > size + 8.0) ? clamp(c[1], minY + size + 2.0, maxY - 4.0) : c[1];
+							RectBox candBox = labelBox(cx, cy, tw, h, Align.CENTER);
+							if (candBox.inside(minX, minY, maxX, maxY) && !overlapsAny(candBox, reserved)) {
+								altBox = candBox;
+								lx = cx;
+								ly = cy;
+								break;
+							}
+						}
+					}
+					if (altBox == null) {
+						if (isSettlementArea) {
+							recordDroppedAreaLabel(m, rawText, droppedLabels, findings,
+									"Label '" + rawText + "' was dropped due to crowding.");
+						}
+						continue;
+					}
+					areaBox = altBox;
 				}
 				reserved.add(areaBox);
 			}
@@ -4813,6 +4913,18 @@ public final class Cartographer {
 			}
 		}
 		return true;
+	}
+
+	private static void recordDroppedAreaLabel(
+		ElementModel m, String text, List<Map<String, Object>> droppedLabels, List<Finding> findings, String message) {
+		var drop = new LinkedHashMap<String, Object>();
+		drop.put("key", m.key);
+		drop.put("text", text);
+		droppedLabels.add(drop);
+		if (!m.accepts("LABEL_DROPPED")) {
+			findings.add(new Finding("LABEL_DROPPED", Level.NOTE, List.of(m.key), message,
+					"Set label.at on '" + m.key + "' or zoom with window."));
+		}
 	}
 
 	private static double pickStraightestFraction(

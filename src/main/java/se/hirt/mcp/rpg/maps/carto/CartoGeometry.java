@@ -588,10 +588,25 @@ public final class CartoGeometry {
 	/**
 	 * Builds closed sea outer polygons from open edge-to-edge coasts and {@code land_has} reference
 	 * points, paired with island polygons as holes (D9).
+	 * <p>
+	 * When two or more coastlines partition the sheet (such as opposing shores across a strait or
+	 * multiple bays around a peninsula), extracts the planar chord-partition faces of the sheet
+	 * rectangle and marks only faces on the non-{@code land_has} side of their bounding coastlines
+	 * as sea, preventing opposing shores' sea half-planes from unioning over the whole sheet.
 	 */
 	public static SeaGeometry buildSeaPolygons(ExtentFt extent, List<CoastInput> coasts, List<double[][]> islandsFt) {
-		List<double[][]> seaPolys = new ArrayList<>();
+		List<double[][]> safeIslands = islandsFt == null ? List.of() : List.copyOf(islandsFt);
+		if (coasts == null || coasts.isEmpty()) {
+			return new SeaGeometry(List.of(), safeIslands);
+		}
+		record PreparedCoast(CoastInput input, double[][] ext, boolean cwIsSea, double[][] seaHalf, double[][] landHalf,
+				double pStart, double pEnd) {
+		}
+		List<PreparedCoast> valid = new ArrayList<>(coasts.size());
 		for (CoastInput ci : coasts) {
+			if (ci == null || ci.pathFt() == null) {
+				continue;
+			}
 			double[][] ext = extendCoastToEdges(ci.pathFt(), extent);
 			if (ext.length < 2) {
 				continue;
@@ -600,18 +615,195 @@ public final class CartoGeometry {
 			double[][] polyCcw = closeWithExtentArc(ext, extent, false);
 			boolean landInCw = pointInPolygon(ci.landHasXFt(), ci.landHasYFt(), polyCw);
 			boolean landInCcw = pointInPolygon(ci.landHasXFt(), ci.landHasYFt(), polyCcw);
+			boolean cwIsSea;
 			if (landInCw && !landInCcw) {
-				seaPolys.add(polyCcw);
+				cwIsSea = false;
 			} else if (landInCcw && !landInCw) {
-				seaPolys.add(polyCw);
+				cwIsSea = true;
 			} else {
-				// Fallback by larger distance from land_has to polygon centroid
 				double dCw = distToCentroid(ci.landHasXFt(), ci.landHasYFt(), polyCw);
 				double dCcw = distToCentroid(ci.landHasXFt(), ci.landHasYFt(), polyCcw);
-				seaPolys.add(dCw >= dCcw ? polyCw : polyCcw);
+				cwIsSea = dCw >= dCcw;
+			}
+			double pStart = perimeterParam(ext[0][0], ext[0][1], extent);
+			double pEnd = perimeterParam(ext[ext.length - 1][0], ext[ext.length - 1][1], extent);
+			valid.add(new PreparedCoast(ci, ext, cwIsSea, cwIsSea ? polyCw : polyCcw, cwIsSea ? polyCcw : polyCw,
+					pStart, pEnd));
+		}
+		if (valid.isEmpty()) {
+			return new SeaGeometry(List.of(), safeIslands);
+		}
+		if (valid.size() == 1) {
+			return new SeaGeometry(List.<double[][]> of(valid.get(0).seaHalf()), safeIslands);
+		}
+
+		int k = valid.size();
+		double w = extent.width();
+		double h = extent.height();
+		double perim = 2.0 * (w + h);
+		double[] nodeParam = new double[2 * k];
+		double[][] nodePt = new double[2 * k][2];
+		Integer[] order = new Integer[2 * k];
+		for (int i = 0; i < k; i++) {
+			PreparedCoast pc = valid.get(i);
+			nodeParam[2 * i] = pc.pStart();
+			nodePt[2 * i] = pc.ext()[0];
+			nodeParam[2 * i + 1] = pc.pEnd();
+			nodePt[2 * i + 1] = pc.ext()[pc.ext().length - 1];
+			order[2 * i] = 2 * i;
+			order[2 * i + 1] = 2 * i + 1;
+		}
+		java.util.Arrays.sort(order,
+				Comparator.comparingDouble((Integer id) -> nodeParam[id]).thenComparingInt(id -> id));
+		int[] pos = new int[2 * k];
+		for (int idx = 0; idx < 2 * k; idx++) {
+			pos[order[idx]] = idx;
+		}
+
+		// Verify chords are non-crossing on both the perimeter and interior
+		boolean crossing = false;
+		for (int i = 0; i < k && !crossing; i++) {
+			if (Math.abs(valid.get(i).pStart() - valid.get(i).pEnd()) <= 1e-6) {
+				crossing = true;
+				break;
+			}
+			int a0 = Math.min(pos[2 * i], pos[2 * i + 1]);
+			int a1 = Math.max(pos[2 * i], pos[2 * i + 1]);
+			for (int j = i + 1; j < k; j++) {
+				int b0 = Math.min(pos[2 * j], pos[2 * j + 1]);
+				int b1 = Math.max(pos[2 * j], pos[2 * j + 1]);
+				if ((a0 < b0 && b0 < a1 && a1 < b1) || (b0 < a0 && a0 < b1 && b1 < a1)
+						|| !polylineIntersections(valid.get(i).ext(), valid.get(j).ext(), false).isEmpty()) {
+					crossing = true;
+					break;
+				}
 			}
 		}
-		return new SeaGeometry(seaPolys, islandsFt == null ? List.of() : List.copyOf(islandsFt));
+
+		if (!crossing) {
+			double[][] corners = {{extent.west(), extent.north()}, {extent.east(), extent.north()},
+					{extent.east(), extent.south()}, {extent.west(), extent.south()}};
+			double[] cornerParams = {0.0, w, w + h, 2.0 * w + h};
+			int[] faceOfHalfEdge = new int[2 * k];
+			java.util.Arrays.fill(faceOfHalfEdge, -1);
+			List<double[][]> faces = new ArrayList<>(k + 1);
+
+			for (int startH = 0; startH < 2 * k; startH++) {
+				if (faceOfHalfEdge[startH] >= 0) {
+					continue;
+				}
+				int faceId = faces.size();
+				List<double[]> poly = new ArrayList<>();
+				int curH = startH;
+				int guard = 0;
+				do {
+					faceOfHalfEdge[curH] = faceId;
+					int chordIdx = curH / 2;
+					boolean forward = (curH % 2) == 0;
+					double[][] cPts = valid.get(chordIdx).ext();
+					if (forward) {
+						for (double[] pt : cPts) {
+							appendDistinctPt(poly, pt);
+						}
+					} else {
+						for (int p = cPts.length - 1; p >= 0; p--) {
+							appendDistinctPt(poly, cPts[p]);
+						}
+					}
+					int arriveNode = curH ^ 1;
+					int departNode = order[(pos[arriveNode] + 1) % (2 * k)];
+					double pArr = nodeParam[arriveNode];
+					double pDep = nodeParam[departNode];
+					double span = mod(pDep - pArr, perim);
+					if (span <= 1e-6 && arriveNode != departNode && pos[departNode] < pos[arriveNode]) {
+						span = perim;
+					}
+					List<double[]> passed = new ArrayList<>(4);
+					for (int c = 0; c < 4; c++) {
+						double delta = mod(cornerParams[c] - pArr, perim);
+						if (delta > 1e-6 && delta < span - 1e-6) {
+							passed.add(new double[] {delta, corners[c][0], corners[c][1]});
+						}
+					}
+					passed.sort(Comparator.comparingDouble(a -> a[0]));
+					for (double[] cp : passed) {
+						appendDistinctPt(poly, new double[] {cp[1], cp[2]});
+					}
+					if (departNode != startH) {
+						appendDistinctPt(poly, nodePt[departNode]);
+					}
+					curH = departNode;
+				} while (curH != startH && ++guard <= 4 * k);
+
+				if (poly.size() >= 2 && StrictMath.hypot(poly.get(0)[0] - poly.get(poly.size() - 1)[0],
+						poly.get(0)[1] - poly.get(poly.size() - 1)[1]) <= 1e-3) {
+					poly.remove(poly.size() - 1);
+				}
+				faces.add(poly.toArray(double[][]::new));
+			}
+
+			int[] seaVotes = new int[faces.size()];
+			int[] landVotes = new int[faces.size()];
+			for (int i = 0; i < k; i++) {
+				int fCw = faceOfHalfEdge[2 * i];
+				int fCcw = faceOfHalfEdge[2 * i + 1];
+				if (fCw >= 0 && fCcw >= 0) {
+					if (valid.get(i).cwIsSea()) {
+						seaVotes[fCw]++;
+						landVotes[fCcw]++;
+					} else {
+						landVotes[fCw]++;
+						seaVotes[fCcw]++;
+					}
+				}
+			}
+			List<double[][]> seaPolys = new ArrayList<>();
+			for (int f = 0; f < faces.size(); f++) {
+				double[][] face = faces.get(f);
+				if (face.length < 3) {
+					continue;
+				}
+				boolean hasExplicitLand = false;
+				for (PreparedCoast pc : valid) {
+					if (pointInPolygon(pc.input().landHasXFt(), pc.input().landHasYFt(), face)) {
+						hasExplicitLand = true;
+						break;
+					}
+				}
+				if (!hasExplicitLand && seaVotes[f] > landVotes[f]) {
+					seaPolys.add(face);
+				}
+			}
+			return new SeaGeometry(seaPolys, safeIslands);
+		}
+
+		// Fallback for degenerate intersecting coastlines: exclude any sea half-plane that swallows another coast's land_has
+		List<double[][]> seaPolys = new ArrayList<>();
+		for (int i = 0; i < k; i++) {
+			double[][] cand = valid.get(i).seaHalf();
+			boolean swallowsOtherLand = false;
+			for (int j = 0; j < k; j++) {
+				if (i != j
+						&& pointInPolygon(valid.get(j).input().landHasXFt(), valid.get(j).input().landHasYFt(), cand)) {
+					swallowsOtherLand = true;
+					break;
+				}
+			}
+			if (!swallowsOtherLand) {
+				seaPolys.add(cand);
+			}
+		}
+		return new SeaGeometry(seaPolys, safeIslands);
+	}
+
+	private static void appendDistinctPt(List<double[]> poly, double[] pt) {
+		if (!poly.isEmpty()) {
+			double[] last = poly.get(poly.size() - 1);
+			if (StrictMath.hypot(last[0] - pt[0], last[1] - pt[1]) <= 1e-3) {
+				return;
+			}
+		}
+		poly.add(new double[] {pt[0], pt[1]});
 	}
 
 	private static double[][] closeWithExtentArc(double[][] coast, ExtentFt ext, boolean clockwise) {

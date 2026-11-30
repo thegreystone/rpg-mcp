@@ -328,7 +328,7 @@ public final class CartoStyle {
 		return new ScaleBarSpec(bestVal, widthPx, numStr + " " + unitLabel(unit, bestVal));
 	}
 
-	private static String unitLabel(Unit unit, double val) {
+	public static String unitLabel(Unit unit, double val) {
 		boolean plural = Math.abs(val - 1.0) > 1e-6;
 		return switch (unit) {
 		case MILE -> plural ? "miles" : "mile";

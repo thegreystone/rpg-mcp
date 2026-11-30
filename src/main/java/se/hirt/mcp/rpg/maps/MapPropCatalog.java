@@ -58,6 +58,11 @@ public final class MapPropCatalog {
 
 	/**
 	 * Resolve a prop specification from explicit visual fields or natural naming fallbacks.
+	 * <p>
+	 * Structural identity fields ({@code prop}, {@code kind}, {@code name}, {@code key}) are
+	 * checked first using whole-word token matching; {@code label} is consulted only when neither
+	 * {@code prop} nor {@code name} is provided so lore captions (e.g. a deeds press labelled with
+	 * {@code "Hearth"}) never hijack an object into an unrelated light-emitting fixture.
 	 */
 	public static PropSpec resolve(Map<String, Object> item) {
 		if (item == null) {
@@ -72,184 +77,196 @@ public final class MapPropCatalog {
 				}
 			}
 		}
-		String text = combinedHints(item);
+		PropSpec primary = matchNaturalProp(joinFields(item, "prop", "kind", "name", "key"));
+		if (primary != null) {
+			return primary;
+		}
+		if (isBlankField(item, "prop") && isBlankField(item, "name")) {
+			return matchNaturalProp(joinFields(item, "label"));
+		}
+		return null;
+	}
+
+	private static PropSpec matchNaturalProp(String text) {
 		if (text.isBlank()) {
 			return null;
 		}
-		if (text.contains("chimney") || text.contains("flue")) {
+		List<String> words = wordTokens(text);
+		if (words.isEmpty()) {
+			return null;
+		}
+		if (hasAnyWord(words, "chimney", "flue")) {
 			return PROPS.get("chimney_flue");
 		}
-		if (text.contains("privy") || text.contains("outhouse") || text.contains("latrine")
-				|| text.contains("garderobe")) {
+		if (hasAnyWord(words, "privy", "outhouse", "latrine", "garderobe")) {
 			return PROPS.get("privy");
 		}
-		if (text.contains("trapdoor") || text.contains("trap door") || text.contains("cellar hatch")
-				|| text.contains("floor hatch")) {
+		if (hasAnyWord(words, "trapdoor") || hasSequence(words, "trap", "door") || hasSequence(words, "cellar", "hatch")
+				|| hasSequence(words, "floor", "hatch")) {
 			return PROPS.get("trapdoor");
 		}
-		if (text.contains("trap") || text.contains("pressure plate") || text.contains("tripwire")) {
+		if (hasAnyWord(words, "trap", "tripwire") || hasSequence(words, "pressure", "plate")) {
 			return PROPS.get("trap_plate");
 		}
-		if (text.contains("window") || text.contains("casement") || text.contains("shutter")) {
+		if (hasAnyWord(words, "window", "casement", "shutter")) {
 			return PROPS.get("window");
 		}
-		if (text.contains("chandelier") || text.contains("hanging wheel") || text.contains("candle wheel")) {
+		if (hasAnyWord(words, "chandelier") || hasSequence(words, "hanging", "wheel")
+				|| hasSequence(words, "candle", "wheel")) {
 			return PROPS.get("chandelier");
 		}
-		if (text.contains("spiral") && text.contains("stair")) {
+		if (hasWord(words, "spiral") && (hasWord(words, "stair") || hasWord(words, "stairs"))) {
 			return PROPS.get("stairs_spiral");
 		}
-		if (text.contains("stage") || text.contains("bard platform") || text.contains("musician platform")) {
+		if (hasWord(words, "stage") || hasSequence(words, "bard", "platform")
+				|| hasSequence(words, "musician", "platform")) {
 			return PROPS.get("stage");
 		}
-		if (text.contains("wardrobe") || text.contains("armoire") || text.contains("cupboard")) {
+		if (hasAnyWord(words, "wardrobe", "armoire", "cupboard", "dresser", "press")) {
 			return PROPS.get("wardrobe");
 		}
-		if (text.contains("washstand") || text.contains("washbasin") || text.contains("wash basin")) {
-			return PROPS.get("washstand");
-		}
-		if (text.contains("desk") || text.contains("writing table") || text.contains("lectern")) {
-			return PROPS.get("desk");
-		}
-		if (text.contains("stable") || text.contains("horse stall") || text.contains("manger")) {
-			return PROPS.get("stable_stall");
-		}
-		if (text.contains("hay") || text.contains("straw bale") || text.contains("fodder")) {
-			return PROPS.get("hay_bale");
-		}
-		if (text.contains("trough") || text.contains("horse water")) {
-			return PROPS.get("trough");
-		}
-		if (text.contains("woodpile") || text.contains("firewood") || text.contains("log stack")) {
-			return PROPS.get("woodpile");
-		}
-		if (text.contains("rowboat") || text.contains("skiff") || text.contains("dinghy") || text.contains("boat")) {
-			return PROPS.get("rowboat");
-		}
-		if (text.contains("round") && text.contains("table")) {
-			return PROPS.get("table_round");
-		}
-		if (text.contains("bar") && !text.contains("barrel") && !text.contains("barricade")
-				|| text.contains("counter")) {
-			return PROPS.get("bar_counter");
-		}
-		if (text.contains("table") || text.contains("workbench")) {
-			return PROPS.get("table_rect");
-		}
-		if (text.contains("stool")) {
-			return PROPS.get("stool");
-		}
-		if (text.contains("bench") || text.contains("pew")) {
-			return PROPS.get("bench");
-		}
-		if (text.contains("chair") || text.contains("throne")) {
-			return PROPS.get("chair");
-		}
-		if (text.contains("hearth") || text.contains("fireplace") || text.contains("stove") || text.contains("oven")) {
-			return PROPS.get("hearth");
-		}
-		if (text.contains("campfire") || text.contains("bonfire") || text.contains("firepit")) {
-			return PROPS.get("campfire");
-		}
-		if (text.contains("brazier") || text.contains("fire bowl")) {
-			return PROPS.get("brazier");
-		}
-		if (text.contains("torch") || text.contains("sconce")) {
-			return PROPS.get("torch_sconce");
-		}
-		if (text.contains("lantern") || text.contains("candle") || text.contains("lamp")) {
-			return PROPS.get("lantern");
-		}
-		if (text.contains("chest") || text.contains("strongbox") || text.contains("coffer") || text.contains("trunk")) {
-			return PROPS.get("chest");
-		}
-		if (text.contains("barrel") || text.contains("cask") || text.contains("keg")) {
-			return PROPS.get("barrel");
-		}
-		if (text.contains("crate") || text.contains("box")) {
-			return PROPS.get("crate");
-		}
-		if (text.contains("bookshelf") || text.contains("bookcase") || text.contains("shelf")
-				|| text.contains("cabinet") || text.contains("apothecary")) {
+		if (hasAnyWord(words, "bookshelf", "bookcase", "shelf", "shelves", "cabinet", "apothecary")) {
 			return PROPS.get("bookshelf");
 		}
-		if (text.contains("bed") || text.contains("cot") || text.contains("bunk")) {
+		if (hasAnyWord(words, "chest", "strongbox", "coffer", "trunk")) {
+			return PROPS.get("chest");
+		}
+		if (hasAnyWord(words, "washstand", "washbasin") || hasSequence(words, "wash", "basin")) {
+			return PROPS.get("washstand");
+		}
+		if (hasAnyWord(words, "desk", "lectern") || hasSequence(words, "writing", "table")) {
+			return PROPS.get("desk");
+		}
+		if (hasAnyWord(words, "stable", "manger") || hasSequence(words, "horse", "stall")) {
+			return PROPS.get("stable_stall");
+		}
+		if (hasAnyWord(words, "hay", "fodder") || hasSequence(words, "straw", "bale")) {
+			return PROPS.get("hay_bale");
+		}
+		if (hasWord(words, "trough") || hasSequence(words, "horse", "water")) {
+			return PROPS.get("trough");
+		}
+		if (hasAnyWord(words, "woodpile", "firewood") || hasSequence(words, "log", "stack")) {
+			return PROPS.get("woodpile");
+		}
+		if (hasAnyWord(words, "rowboat", "skiff", "dinghy", "boat")) {
+			return PROPS.get("rowboat");
+		}
+		if (hasWord(words, "round") && hasAnyWord(words, "table", "tables")) {
+			return PROPS.get("table_round");
+		}
+		if (hasWord(words, "bar") || hasWord(words, "counter")) {
+			return PROPS.get("bar_counter");
+		}
+		if (hasAnyWord(words, "table", "tables", "workbench")) {
+			return PROPS.get("table_rect");
+		}
+		if (hasAnyWord(words, "stool", "stools")) {
+			return PROPS.get("stool");
+		}
+		if (hasAnyWord(words, "bench", "benches", "pew", "pews")) {
+			return PROPS.get("bench");
+		}
+		if (hasAnyWord(words, "chair", "chairs", "armchair", "throne")) {
+			return PROPS.get("chair");
+		}
+		if (hasAnyWord(words, "hearth", "fireplace", "stove", "oven")) {
+			return PROPS.get("hearth");
+		}
+		if (hasAnyWord(words, "campfire", "bonfire", "firepit")) {
+			return PROPS.get("campfire");
+		}
+		if (hasWord(words, "brazier") || hasSequence(words, "fire", "bowl")) {
+			return PROPS.get("brazier");
+		}
+		if (hasAnyWord(words, "torch", "sconce")) {
+			return PROPS.get("torch_sconce");
+		}
+		if (hasAnyWord(words, "lantern", "candle", "lamp")) {
+			return PROPS.get("lantern");
+		}
+		if (hasAnyWord(words, "barrel", "barrels", "cask", "casks", "keg", "kegs")) {
+			return PROPS.get("barrel");
+		}
+		if (hasAnyWord(words, "crate", "crates", "box", "boxes")) {
+			return PROPS.get("crate");
+		}
+		if (hasAnyWord(words, "bed", "beds", "cot", "cots", "bunk", "bunks")) {
 			return PROPS.get("bed");
 		}
-		if (text.contains("runner")) {
+		if (hasWord(words, "runner")) {
 			return PROPS.get("carpet_runner");
 		}
-		if (text.contains("rug") || text.contains("carpet") || text.contains("pelt") || text.contains("bearskin")
-				|| text.contains("wolfskin")) {
+		if (hasAnyWord(words, "rug", "carpet", "pelt", "bearskin", "wolfskin")) {
 			return PROPS.get("rug");
 		}
-		if (text.contains("altar") || text.contains("shrine") || text.contains("dais")) {
+		if (hasAnyWord(words, "altar", "shrine", "dais")) {
 			return PROPS.get("altar");
 		}
-		if (text.contains("sarcophagus") || text.contains("tomb") || text.contains("coffin")) {
+		if (hasAnyWord(words, "sarcophagus", "tomb", "coffin")) {
 			return PROPS.get("sarcophagus");
 		}
-		if (text.contains("well") && !text.contains("dwell") && !text.contains("jewel") && !text.contains("inkwell")) {
+		if (hasWord(words, "well")) {
 			return PROPS.get("well");
 		}
-		if (text.contains("fountain") || text.contains("basin")) {
+		if (hasAnyWord(words, "fountain", "basin")) {
 			return PROPS.get("fountain");
 		}
-		if (text.contains("statue") || text.contains("idol")) {
+		if (hasAnyWord(words, "statue", "idol")) {
 			return PROPS.get("statue");
 		}
-		if (text.contains("column") || text.contains("pillar")) {
-			return text.contains("square") ? PROPS.get("pillar_square") : PROPS.get("pillar_round");
+		if (hasAnyWord(words, "column", "pillar")) {
+			return hasWord(words, "square") ? PROPS.get("pillar_square") : PROPS.get("pillar_round");
 		}
-		if (text.contains("rubble") || text.contains("debris") || text.contains("rocks")) {
+		if (hasAnyWord(words, "rubble", "debris", "rocks")) {
 			return PROPS.get("rubble");
 		}
-		if (text.contains("pit") || text.contains("chasm") || text.contains("shaft")) {
+		if (hasAnyWord(words, "pit", "chasm", "shaft")) {
 			return PROPS.get("pit");
 		}
-		if (text.contains("weapon") || text.contains("rack") || text.contains("armory")) {
+		if (hasAnyWord(words, "weapon", "weapons", "rack", "armory")) {
 			return PROPS.get("weapon_rack");
 		}
-		if (text.contains("anvil") || text.contains("forge")) {
+		if (hasAnyWord(words, "anvil", "forge")) {
 			return PROPS.get("anvil");
 		}
-		if (text.contains("cauldron") || text.contains("kettle")) {
+		if (hasAnyWord(words, "cauldron", "kettle")) {
 			return PROPS.get("cauldron");
 		}
-		if (text.contains("pine") || text.contains("spruce") || text.contains("fir") || text.contains("conifer")) {
+		if (hasAnyWord(words, "pine", "spruce", "fir", "conifer")) {
 			return PROPS.get("pine_tree");
 		}
-		if (text.contains("stump")) {
+		if (hasAnyWord(words, "stump", "stumps")) {
 			return PROPS.get("stump");
 		}
-		if (text.contains("tree") || text.contains("oak") || text.contains("willow") || text.contains("palm")) {
+		if (hasAnyWord(words, "tree", "trees", "oak", "willow", "palm")) {
 			return PROPS.get("tree");
 		}
-		if (text.contains("bush") || text.contains("shrub") || text.contains("hedge") || text.contains("bramble")) {
+		if (hasAnyWord(words, "bush", "bushes", "shrub", "hedge", "bramble")) {
 			return PROPS.get("bush");
 		}
-		if (text.contains("boulder") || text.contains("rock") || text.contains("stone pile")) {
+		if (hasAnyWord(words, "boulder", "boulders", "rock") || hasSequence(words, "stone", "pile")) {
 			return PROPS.get("boulder");
 		}
-		if (text.contains("wagon") || text.contains("cart") || text.contains("carriage")) {
+		if (hasAnyWord(words, "wagon", "cart", "carriage")) {
 			return PROPS.get("wagon");
 		}
-		if (text.contains("tent") || text.contains("pavilion")) {
+		if (hasAnyWord(words, "tent", "pavilion")) {
 			return PROPS.get("tent");
 		}
-		if (text.contains("puddle") || text.contains("pool")) {
+		if (hasAnyWord(words, "puddle", "pool")) {
 			return PROPS.get("puddle");
 		}
-		if (text.contains("crack") || text.contains("fissure")) {
+		if (hasAnyWord(words, "crack", "cracks", "fissure")) {
 			return PROPS.get("cracks");
 		}
-		if (text.contains("scorch") || text.contains("burn") || text.contains("ash")) {
+		if (hasAnyWord(words, "scorch", "burn", "ash")) {
 			return PROPS.get("scorch_mark");
 		}
-		if (text.contains("blood")) {
+		if (hasAnyWord(words, "blood", "bloodstain")) {
 			return PROPS.get("bloodstain");
 		}
-		if (text.contains("banner") || text.contains("flag") || text.contains("tapestry")) {
+		if (hasAnyWord(words, "banner", "banners", "flag", "tapestry")) {
 			return PROPS.get("banner");
 		}
 		return null;
@@ -434,15 +451,66 @@ public final class MapPropCatalog {
 		};
 	}
 
-	private static String combinedHints(Map<String, Object> item) {
-		StringBuilder hints = new StringBuilder();
-		for (String field : List.of("prop", "kind", "name", "label", "key")) {
+	private static String joinFields(Map<String, Object> item, String ... fields) {
+		StringBuilder sb = new StringBuilder();
+		for (String field : fields) {
 			Object raw = item.get(field);
 			if (raw != null) {
-				hints.append(' ').append(raw.toString().toLowerCase(Locale.ROOT));
+				String s = raw.toString().trim();
+				if (!s.isEmpty()) {
+					if (sb.length() > 0) {
+						sb.append(' ');
+					}
+					sb.append(s.toLowerCase(Locale.ROOT));
+				}
 			}
 		}
-		return hints.toString();
+		return sb.toString();
+	}
+
+	private static boolean isBlankField(Map<String, Object> item, String field) {
+		Object raw = item.get(field);
+		return raw == null || raw.toString().isBlank();
+	}
+
+	private static List<String> wordTokens(String text) {
+		String[] parts = text.toLowerCase(Locale.ROOT).split("[^a-z0-9]+");
+		List<String> out = new ArrayList<>(parts.length);
+		for (String p : parts) {
+			if (!p.isEmpty()) {
+				out.add(p);
+			}
+		}
+		return out;
+	}
+
+	private static boolean hasWord(List<String> words, String target) {
+		return words.contains(target);
+	}
+
+	private static boolean hasAnyWord(List<String> words, String ... targets) {
+		for (String target : targets) {
+			if (words.contains(target)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean hasSequence(List<String> words, String first, String second) {
+		for (int i = 0; i + 1 < words.size(); i++) {
+			if (words.get(i).equals(first) && words.get(i + 1).equals(second)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String combinedHints(Map<String, Object> item) {
+		if (!isBlankField(item, "prop") || !isBlankField(item, "name")) {
+			return ' ' + joinFields(item, "prop", "kind", "name", "key");
+		}
+		return ' ' + joinFields(item, "prop", "kind", "name", "label", "key");
 	}
 
 	public static LightPreset lightPreset(String name) {
@@ -727,8 +795,8 @@ public final class MapPropCatalog {
 				"Writing desk with open ledger, parchment and inkwell (innkeeper office or study).",
 				List.of("writing_desk", "writing_table", "study_desk")));
 		add(map, new PropSpec("wardrobe", "interior", 4.0, 2.0, false, false, 0, 0,
-				"Timber bedroom wardrobe or storage cupboard with paneled doors.",
-				List.of("armoire", "cupboard", "dresser")));
+				"Timber bedroom wardrobe, deeds/linen press or storage cupboard with paneled doors.",
+				List.of("armoire", "cupboard", "dresser", "press", "deeds_press", "linen_press")));
 		add(map, new PropSpec("washstand", "interior", 2.5, 1.8, false, true, 0, 0,
 				"Guestroom timber stand with ceramic water pitcher and basin.",
 				List.of("washbasin", "wash_basin", "basin_stand")));

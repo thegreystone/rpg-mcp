@@ -420,16 +420,16 @@ public final class CartoSchema {
 				"{\"key\":\"port-haven\",\"kind\":\"CITY\",\"name\":\"Port Haven\",\"at\":[0,0],\"population\":12000,\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("TOWN", KindClass.PLACE, List.of(GeometryForm.AT), 2, "STRAIGHT", 0.0, true, List.of(),
 				placeOpt, null, "Market town or regional hub.",
-				"{\"key\":\"wexbridge\",\"kind\":\"TOWN\",\"name\":\"Wexbridge\",\"at\":[14,-16],\"population\":1800,\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"oakhaven\",\"kind\":\"TOWN\",\"name\":\"Oakhaven\",\"at\":[12,-8],\"population\":1800,\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("VILLAGE", KindClass.PLACE, List.of(GeometryForm.AT), 3, "STRAIGHT", 0.0, true, List.of(),
 				placeOpt, null, "Small farming or roadside village.",
 				"{\"key\":\"ashford\",\"kind\":\"VILLAGE\",\"name\":\"Ashford\",\"at\":[6,-8],\"population\":240,\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("HAMLET", KindClass.PLACE, List.of(GeometryForm.AT), 4, "STRAIGHT", 0.0, true, List.of(),
 				placeOpt, null, "Tiny cluster of cottages or farmsteads.",
-				"{\"key\":\"sedge-holm\",\"kind\":\"HAMLET\",\"name\":\"Sedge Holm\",\"at\":[-4,-11],\"population\":45,\"origin\":\"ASSUMED\"}"));
+				"{\"key\":\"rushmere\",\"kind\":\"HAMLET\",\"name\":\"Rushmere\",\"at\":[-4,-11],\"population\":45,\"origin\":\"ASSUMED\"}"));
 		add(m, new KindSpec("MANOR", KindClass.PLACE, List.of(GeometryForm.AT), 3, "STRAIGHT", 0.0, true, List.of(),
 				placeOpt, null, "Landed estate or manor house.",
-				"{\"key\":\"greyfall\",\"kind\":\"MANOR\",\"name\":\"Greyfall\",\"at\":[0,0],\"rank\":1,\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"thornwood\",\"kind\":\"MANOR\",\"name\":\"Thornwood Hall\",\"at\":[0,0],\"rank\":1,\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("CASTLE", KindClass.PLACE, List.of(GeometryForm.AT), 2, "STRAIGHT", 0.0, true, List.of(),
 				placeOpt, "KEEP", "Fortified keep, citadel or castle.",
 				"{\"key\":\"highwall-keep\",\"kind\":\"CASTLE\",\"name\":\"Highwall Keep\",\"at\":[28,-6],\"origin\":\"ESTABLISHED\"}"));
@@ -466,13 +466,13 @@ public final class CartoSchema {
 		List<String> crossReq = List.of("crosses");
 		add(m, new KindSpec("FORD", KindClass.CROSSING, List.of(GeometryForm.AT), 4, "STRAIGHT", 0.0, false, crossReq,
 				List.of("icon"), null, "Shallow river or stream crossing.",
-				"{\"key\":\"hobs-ford\",\"kind\":\"FORD\",\"name\":\"Hob's Ford\",\"at\":[0.5,6],\"crosses\":\"ceyne\",\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"old-ford\",\"kind\":\"FORD\",\"name\":\"Old Ford\",\"at\":[2,8],\"crosses\":\"silverstream\",\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("BRIDGE", KindClass.CROSSING, List.of(GeometryForm.AT), 4, "STRAIGHT", 0.0, false, crossReq,
 				List.of("icon"), null, "Bridge carrying a road over water.",
-				"{\"key\":\"stone-bridge\",\"kind\":\"BRIDGE\",\"name\":\"Stone Bridge\",\"at\":[14,-16],\"crosses\":\"ceyne\",\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"stone-bridge\",\"kind\":\"BRIDGE\",\"name\":\"Stone Bridge\",\"at\":[12,-8],\"crosses\":\"silverstream\",\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("FERRY", KindClass.CROSSING, List.of(GeometryForm.AT), 4, "STRAIGHT", 0.0, false, crossReq,
 				List.of("icon"), null, "Ferry crossing over a wide river or strait.",
-				"{\"key\":\"narrows-ferry\",\"kind\":\"FERRY\",\"name\":\"Narrows Ferry\",\"at\":[16,-25],\"crosses\":\"ceyne\",\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"reed-ferry\",\"kind\":\"FERRY\",\"name\":\"Reed Ferry\",\"at\":[15,-20],\"crosses\":\"silverstream\",\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("PASS", KindClass.CROSSING, List.of(GeometryForm.AT), 4, "STRAIGHT", 0.0, false, crossReq,
 				List.of("icon"), null, "Mountain or ridge pass.",
 				"{\"key\":\"high-pass\",\"kind\":\"PASS\",\"name\":\"High Pass\",\"at\":[24,22],\"crosses\":\"grey-crags\",\"origin\":\"ESTABLISHED\"}"));
@@ -492,7 +492,7 @@ public final class CartoSchema {
 		add(m, new KindSpec("RIVER", KindClass.WATER, List.of(GeometryForm.PATH, GeometryForm.PASSES), 2, "SPLINE",
 				0.08, false, List.of(), List.of("curve", "corners", "roughen", "source", "mouth", "width"), null,
 				"Major river from headwaters to sea, lake, another river or sheet edge.",
-				"{\"key\":\"ceyne\",\"kind\":\"RIVER\",\"name\":\"The Ceyne\",\"source\":[6,43],\"passes\":[\"hobs-ford\",\"greyfall\",\"wexbridge\"],\"mouth\":[15.8,-26.8],\"origin\":\"ESTABLISHED\"}"));
+				"{\"key\":\"silverstream\",\"kind\":\"RIVER\",\"name\":\"The Silverstream\",\"source\":[4,36],\"passes\":[\"old-ford\",\"thornwood\",\"oakhaven\"],\"mouth\":[16,-28],\"origin\":\"ESTABLISHED\"}"));
 		add(m, new KindSpec("STREAM", KindClass.WATER, List.of(GeometryForm.PATH, GeometryForm.PASSES), 4, "SPLINE",
 				0.08, false, List.of(), List.of("curve", "corners", "roughen", "source", "mouth", "width"), null,
 				"Minor stream or brook (forded anywhere without triggering WAY_OVER_WATER).",

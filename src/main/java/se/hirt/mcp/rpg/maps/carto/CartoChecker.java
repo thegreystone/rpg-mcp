@@ -992,7 +992,7 @@ public final class CartoChecker {
 					double du = CartoGeometry.roundUnit(rs.unit.fromFeet(d));
 					findings.add(new Finding("OFF_LINE", Level.WARN, List.of(m.key, targetKey),
 							m.displayName() + " is recorded as on " + target.displayName() + " and is " + du + " "
-									+ rs.unit.name().toLowerCase(Locale.ROOT) + " away.",
+									+ CartoStyle.unitLabel(rs.unit, du) + " away.",
 							"Move " + m.displayName() + " onto " + target.displayName()
 									+ " or bend the line through it."));
 				}
@@ -1007,7 +1007,7 @@ public final class CartoChecker {
 				double du = CartoGeometry.roundUnit(rs.unit.fromFeet(d));
 				findings.add(new Finding("NOT_ON_COAST", Level.WARN, List.of(m.key),
 						m.displayName() + " is recorded as coastal and is " + du + " "
-								+ rs.unit.name().toLowerCase(Locale.ROOT) + " from the coast.",
+								+ CartoStyle.unitLabel(rs.unit, du) + " from the coast.",
 						"Move " + m.displayName() + " to the coastline or pull the coast to it."));
 			}
 		}
@@ -1698,10 +1698,11 @@ public final class CartoChecker {
 				double spanU = CartoGeometry.roundUnit(rs.unit.fromFeet(spanFt));
 				double minU = CartoGeometry.roundUnit(rs.unit.fromFeet(range[0]));
 				double maxU = CartoGeometry.roundUnit(rs.unit.fromFeet(range[1]));
-				String uName = rs.unit.name().toLowerCase(Locale.ROOT);
+				String spanUnit = CartoStyle.unitLabel(rs.unit, spanU);
+				String rangeUnit = CartoStyle.unitLabel(rs.unit, maxU);
 				findings.add(new Finding("BUILDING_SCALE", Level.NOTE, List.of(b.key),
-						b.displayName() + " (" + use + ") spans " + spanU + " " + uName
-								+ ", outside the typical relative scale (" + minU + "–" + maxU + " " + uName + ").",
+						b.displayName() + " (" + use + ") spans " + spanU + " " + spanUnit
+								+ ", outside the typical relative scale (" + minU + "–" + maxU + " " + rangeUnit + ").",
 						"Resize " + b.displayName()
 								+ " to match nearby buildings (or omit size with `at` to auto-size), or accept BUILDING_SCALE."));
 			}
@@ -1819,18 +1820,27 @@ public final class CartoChecker {
 			}
 			ElementModel targetWall = null;
 			String wallKey = str(gate.props, "wall");
-			for (ElementModel w : walls) {
-				if (w.closed && w.curveFt != null && w.curveFt.length >= 3) {
-					if (wallKey != null && wallKey.equals(w.key)) {
+			if (wallKey != null && !wallKey.isBlank()) {
+				for (ElementModel w : walls) {
+					if (wallKey.equals(w.key)) {
 						targetWall = w;
 						break;
 					}
-					if (targetWall == null) {
-						targetWall = w;
+				}
+			} else {
+				double bestD = 80.0;
+				for (ElementModel w : walls) {
+					if (w.curveFt != null && w.curveFt.length >= 2) {
+						double d = CartoGeometry.distanceToPolyline(gate.atFt[0], gate.atFt[1], w.curveFt, w.closed);
+						if (d <= bestD) {
+							bestD = d;
+							targetWall = w;
+						}
 					}
 				}
 			}
-			if (targetWall == null) {
+			if (targetWall == null || !targetWall.closed || targetWall.curveFt == null
+					|| targetWall.curveFt.length < 3) {
 				continue;
 			}
 			double gx = gate.atFt[0];
@@ -1883,27 +1893,29 @@ public final class CartoChecker {
 					}
 				}
 			}
-			// 2. Adjacent interior SQUARE/PRECINCT/YARD or exterior SQUARE/DOCK/PIER abutting the gate
-			if (!interiorOk) {
+			// 2. Adjacent interior/exterior SQUARE, PRECINCT, YARD, DOCK or PIER abutting the gate
+			if (!interiorOk || !exteriorOk) {
 				for (ElementModel sp : openSpaces) {
 					if (sp.curveFt != null && sp.curveFt.length >= 3
 							&& CartoGeometry.distanceToPolyline(gx, gy, sp.curveFt, true) <= 85.0) {
 						double[] c = CartoGeometry.polygonCentroid(sp.curveFt);
 						if (CartoGeometry.pointInPolygon(c[0], c[1], wallPoly)) {
 							interiorOk = true;
-							break;
+						} else {
+							exteriorOk = true;
 						}
 					}
 				}
 			}
-			if (!interiorOk) {
+			if (!interiorOk || !exteriorOk) {
 				for (ElementModel yd : yards) {
 					if (yd.curveFt != null && yd.curveFt.length >= 3
 							&& CartoGeometry.distanceToPolyline(gx, gy, yd.curveFt, true) <= 85.0) {
 						double[] c = CartoGeometry.polygonCentroid(yd.curveFt);
 						if (CartoGeometry.pointInPolygon(c[0], c[1], wallPoly)) {
 							interiorOk = true;
-							break;
+						} else {
+							exteriorOk = true;
 						}
 					}
 				}
@@ -2091,10 +2103,10 @@ public final class CartoChecker {
 		}
 		if (minDist > tolFt || blocked) {
 			double distU = CartoGeometry.roundUnit(rs.unit.fromFeet(minDist));
-			findings.add(new Finding("ENTRANCE_NOT_FACING", Level.WARN, List.of(b.key, targetKey), b.displayName()
-					+ " is recorded as facing " + target.displayName()
-					+ (blocked ? " but another building sits between them."
-							: (" but sits " + distU + " " + rs.unit.name().toLowerCase(Locale.ROOT) + " away.")),
+			findings.add(new Finding("ENTRANCE_NOT_FACING", Level.WARN, List.of(b.key, targetKey),
+					b.displayName() + " is recorded as facing " + target.displayName()
+							+ (blocked ? " but another building sits between them."
+									: (" but sits " + distU + " " + CartoStyle.unitLabel(rs.unit, distU) + " away.")),
 					"Move " + b.displayName() + " to front directly onto " + target.displayName()
 							+ " or clear the obstruction."));
 		}
@@ -2126,10 +2138,9 @@ public final class CartoChecker {
 			}
 			findings.add(new Finding("SIZE_CONTRADICTED", Level.WARN, List.of(b.key),
 					b.displayName() + " is drawn " + CartoGeometry.roundUnit(rs.unit.fromFeet(uMax)) + "x"
-							+ CartoGeometry.roundUnit(rs.unit.fromFeet(uMin)) + " "
-							+ rs.unit.name().toLowerCase(Locale.ROOT) + " but " + sourceLabel + " specifies "
-							+ CartoGeometry.roundUnit(rs.unit.fromFeet(expMax)) + "x"
-							+ CartoGeometry.roundUnit(rs.unit.fromFeet(expMin)) + ".",
+							+ CartoGeometry.roundUnit(rs.unit.fromFeet(uMin)) + " " + CartoStyle.unitLabel(rs.unit, 2)
+							+ " but " + sourceLabel + " specifies " + CartoGeometry.roundUnit(rs.unit.fromFeet(expMax))
+							+ "x" + CartoGeometry.roundUnit(rs.unit.fromFeet(expMin)) + ".",
 					"Resize " + b.displayName() + " to match " + sourceLabel + " or accept SIZE_CONTRADICTED."));
 		}
 	}

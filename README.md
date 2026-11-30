@@ -168,6 +168,9 @@ Restart Claude Desktop afterwards. Claude Desktop on Windows may launch the serv
 `C:\WINDOWS\system32` as the working directory; the server detects that and moves its working directory
 to the data directory itself, so nothing else is needed.
 
+Once playing in the Claude app, you can ask it to create an artifact where it renders maps alongside useful
+campaign information such as the current party, the in-game date and more, updating it on request.
+
 ### Where your campaigns live
 
 Canonical game state is in `rpg.db` under `~/.rpg-mcp` (`%USERPROFILE%\.rpg-mcp` on Windows);
@@ -252,8 +255,8 @@ If several campaigns are available, it asks which one you want. Chat transcripts
 
 ### Tips
 
-* In Claude, don't hesitate to make it produce an artifact with the campaign state. It will gladly update it later on request.
-* ChatGPT is very good at character portraits. Ask your AI to describe the character and simply ask for a portrait. You can ask Claude to include them in the artifact. 
+* **Claude app (Claude Desktop):** Don't hesitate to ask Claude to create a campaign artifact — it can render world, settlement and tactical maps right inside the artifact alongside useful campaign information such as the current party, the in-game date, active quests and inventory, and update it later on request.
+* ChatGPT is very good at character portraits. Ask your AI to describe the character and simply ask for a portrait. You can ask the Claude app to include them in the artifact.
 
 ---
 

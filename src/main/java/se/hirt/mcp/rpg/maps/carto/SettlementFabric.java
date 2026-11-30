@@ -80,10 +80,16 @@ public final class SettlementFabric {
 	public record StreetInput(String key, int rank, double[][] curveFt, double halfWidthFt) {
 	}
 
+	public record WallInput(double[][] curveFt, boolean closed) {
+	}
+
 	public record DistrictInput(String key, String density, String roofPalette, double[][] polyFt) {
 		public DistrictInput(String key, String density, double[][] polyFt) {
 			this(key, density, null, polyFt);
 		}
+	}
+
+	private record ResolvedDistrict(DistrictInput input, double[][] enclosingWallFt) {
 	}
 
 	public record SuburbRoadInput(String key, double[][] curveFt, double halfWidthFt) {
@@ -112,10 +118,51 @@ public final class SettlementFabric {
 		double[][] wallPolyFt, List<StreetInput> streets, List<DistrictInput> districts,
 		List<SuburbRoadInput> suburbRoads, List<double[][]> blockedPolysFt, List<double[][]> hardBuildingPolysFt,
 		List<RiverInput> wideRivers, List<double[][]> lakePolysFt, SeaGeometry sea) {
+		List<WallInput> walls = (wallPolyFt != null && wallPolyFt.length >= 3)
+				? List.of(new WallInput(wallPolyFt, true)) : List.of();
+		return generate(walls, streets, districts, suburbRoads, blockedPolysFt, hardBuildingPolysFt, wideRivers,
+				lakePolysFt, sea);
+	}
 
-		boolean hasWall = wallPolyFt != null && wallPolyFt.length >= 3;
-		if (!hasWall && (districts == null || districts.isEmpty())) {
+	public static FabricResult generate(
+		List<WallInput> walls, List<StreetInput> streets, List<DistrictInput> districts,
+		List<SuburbRoadInput> suburbRoads, List<double[][]> blockedPolysFt, List<double[][]> hardBuildingPolysFt,
+		List<RiverInput> wideRivers, List<double[][]> lakePolysFt, SeaGeometry sea) {
+
+		List<WallInput> allWalls = new ArrayList<>();
+		List<double[][]> closedWalls = new ArrayList<>();
+		if (walls != null) {
+			for (WallInput w : walls) {
+				if (w != null && w.curveFt() != null && w.curveFt().length >= 2) {
+					allWalls.add(w);
+					if (w.closed() && w.curveFt().length >= 3) {
+						closedWalls.add(w.curveFt());
+					}
+				}
+			}
+		}
+		List<DistrictInput> safeDistricts = districts == null ? List.of() : districts;
+		if (closedWalls.isEmpty() && safeDistricts.isEmpty()) {
 			return new FabricResult(List.of(), false);
+		}
+
+		// Pair each district with its smallest enclosing closed wall (if intramural), or null when extramural/unwalled
+		List<ResolvedDistrict> resolvedDistricts = new ArrayList<>(safeDistricts.size());
+		List<double[][]> urbanClosedWalls = new ArrayList<>();
+		for (DistrictInput d : safeDistricts) {
+			if (d.polyFt() == null || d.polyFt().length < 3) {
+				continue;
+			}
+			double[] pole = CartoGeometry.poleOfInaccessibility(d.polyFt());
+			double[][] encWall = smallestEnclosingWall(pole[0], pole[1], closedWalls);
+			resolvedDistricts.add(new ResolvedDistrict(d, encWall));
+			if (encWall != null && !urbanClosedWalls.contains(encWall)) {
+				urbanClosedWalls.add(encWall);
+			}
+		}
+		// When no districts are authored, every closed wall acts as an urban town enclosure
+		if (safeDistricts.isEmpty()) {
+			urbanClosedWalls.addAll(closedWalls);
 		}
 
 		// Spatial index of street segments for O(1) cross-street clearance checks
@@ -164,20 +211,16 @@ public final class SettlementFabric {
 		sortedStreets.sort(Comparator.comparingInt(StreetInput::rank).thenComparing(StreetInput::key));
 		for (StreetInput st : sortedStreets) {
 			generateAlongLine(st.key(), "st:" + st.key(), st.curveFt(), st.halfWidthFt(), true, null,
-					Double.POSITIVE_INFINITY, hasWall, wallPolyFt, districts, blockedPolysFt, blockedBbs,
-					hardBuildingPolysFt, hardBbs, wideRivers, lakePolysFt, lakeBbs, sea, streetGrid, streetGridCell,
-					occGrid, occCell, acc);
+					Double.POSITIVE_INFINITY, allWalls, closedWalls, urbanClosedWalls, resolvedDistricts,
+					blockedPolysFt, blockedBbs, hardBuildingPolysFt, hardBbs, wideRivers, lakePolysFt, lakeBbs, sea,
+					streetGrid, streetGridCell, occGrid, occCell, acc);
 		}
 
-		// 2. Sheet-anchored foot lattice infill inside wall (or districts if unwalled)
-		List<double[][]> fillRegions = new ArrayList<>();
-		if (hasWall) {
-			fillRegions.add(wallPolyFt);
-		} else {
-			for (DistrictInput d : districts) {
-				if (d.polyFt() != null && d.polyFt().length >= 3) {
-					fillRegions.add(d.polyFt());
-				}
+		// 2. Sheet-anchored foot lattice infill inside urban closed walls and extramural districts
+		List<double[][]> fillRegions = new ArrayList<>(urbanClosedWalls);
+		for (ResolvedDistrict rd : resolvedDistricts) {
+			if (rd.enclosingWallFt() == null) {
+				fillRegions.add(rd.input().polyFt());
 			}
 		}
 		double minX = Double.POSITIVE_INFINITY;
@@ -204,10 +247,10 @@ public final class SettlementFabric {
 						double jy = (CartoMath.unitDouble(CartoMath.mix64(seedBase ^ 22L)) - 0.5) * 0.42;
 						double px = (ix + 0.5 + jx) * INFILL_CELL_FT;
 						double py = (iy + 0.5 + jy) * INFILL_CELL_FT;
-						if (!inUrbanBounds(px, py, hasWall, wallPolyFt, districts)) {
+						if (!inUrbanBounds(px, py, closedWalls, urbanClosedWalls, resolvedDistricts)) {
 							continue;
 						}
-						DistrictInput hitDist = findDistrict(px, py, districts);
+						DistrictInput hitDist = findDistrict(px, py, resolvedDistricts);
 						double keepProb = probsForDensity(hitDist != null ? hitDist.density() : "MEDIUM")[1];
 						double kRank = CartoMath.unitDouble(CartoMath.mix64(seedBase ^ 33L));
 						if (kRank >= keepProb) {
@@ -219,9 +262,9 @@ public final class SettlementFabric {
 						double dFt = (shape == HouseShape.COURTYARD ? 30.0 : 22.0)
 								+ 14.0 * CartoMath.unitDouble(CartoMath.mix64(seedBase ^ 55L));
 						double rad = Math.max(wFt, dFt) * 0.5;
-						if (!isAllowed(px, py, rad + 6.5, null, true, hasWall, wallPolyFt, districts, blockedPolysFt,
-								blockedBbs, hardBuildingPolysFt, hardBbs, wideRivers, lakePolysFt, lakeBbs, sea,
-								streetGrid, streetGridCell)) {
+						if (!isAllowed(px, py, rad + 6.5, null, true, allWalls, closedWalls, urbanClosedWalls,
+								resolvedDistricts, blockedPolysFt, blockedBbs, hardBuildingPolysFt, hardBbs, wideRivers,
+								lakePolysFt, lakeBbs, sea, streetGrid, streetGridCell)) {
 							continue;
 						}
 						if (!isFreeOfHouses(px, py, rad, occGrid, occCell)) {
@@ -239,13 +282,14 @@ public final class SettlementFabric {
 		}
 
 		// 3. Suburbs ribboning outside gates along departing ROAD stretches
-		if (hasWall && suburbRoads != null && !suburbRoads.isEmpty()) {
+		if (!allWalls.isEmpty() && suburbRoads != null && !suburbRoads.isEmpty()) {
 			List<SuburbRoadInput> sortedSubs = new ArrayList<>(suburbRoads);
 			sortedSubs.sort(Comparator.comparing(SuburbRoadInput::key));
 			for (SuburbRoadInput sr : sortedSubs) {
 				generateAlongLine(null, "sub:" + sr.key(), sr.curveFt(), sr.halfWidthFt(), false, 0.62, SUBURB_LIMIT_FT,
-						true, wallPolyFt, districts, blockedPolysFt, blockedBbs, hardBuildingPolysFt, hardBbs,
-						wideRivers, lakePolysFt, lakeBbs, sea, streetGrid, streetGridCell, occGrid, occCell, acc);
+						allWalls, closedWalls, urbanClosedWalls, resolvedDistricts, blockedPolysFt, blockedBbs,
+						hardBuildingPolysFt, hardBbs, wideRivers, lakePolysFt, lakeBbs, sea, streetGrid, streetGridCell,
+						occGrid, occCell, acc);
 			}
 		}
 
@@ -258,12 +302,27 @@ public final class SettlementFabric {
 		return new FabricResult(acc, capped);
 	}
 
+	static double[][] smallestEnclosingWall(double xFt, double yFt, List<double[][]> closedWalls) {
+		double[][] best = null;
+		double bestArea = Double.POSITIVE_INFINITY;
+		for (double[][] w : closedWalls) {
+			if (CartoGeometry.pointInPolygon(xFt, yFt, w)) {
+				double area = Math.abs(CartoGeometry.signedArea(w));
+				if (area < bestArea) {
+					bestArea = area;
+					best = w;
+				}
+			}
+		}
+		return best;
+	}
+
 	private static void generateAlongLine(
 		String ownStreetKey, String idPrefix, double[][] pts, double halfWidthFt, boolean insideWall, Double fixedKeep,
-		double maxDistFt, boolean hasWall, double[][] wallPolyFt, List<DistrictInput> districts,
-		List<double[][]> blockedPolysFt, List<double[]> blockedBbs, List<double[][]> hardPolysFt,
-		List<double[]> hardBbs, List<RiverInput> wideRivers, List<double[][]> lakePolysFt, List<double[]> lakeBbs,
-		SeaGeometry sea, Map<Long, List<StreetSeg>> streetGrid, double streetGridCell,
+		double maxDistFt, List<WallInput> allWalls, List<double[][]> closedWalls, List<double[][]> urbanClosedWalls,
+		List<ResolvedDistrict> districts, List<double[][]> blockedPolysFt, List<double[]> blockedBbs,
+		List<double[][]> hardPolysFt, List<double[]> hardBbs, List<RiverInput> wideRivers, List<double[][]> lakePolysFt,
+		List<double[]> lakeBbs, SeaGeometry sea, Map<Long, List<StreetSeg>> streetGrid, double streetGridCell,
 		Map<Long, List<OccupiedCircle>> occGrid, double occCell, List<GeneratedHouse> acc) {
 		if (pts == null || pts.length < 2) {
 			return;
@@ -303,9 +362,10 @@ public final class SettlementFabric {
 					double keepProb = fixedKeep != null ? fixedKeep
 							: probsForDensity(hitDist != null ? hitDist.density() : "MEDIUM")[0];
 					double kRank = CartoMath.unitDouble(CartoMath.mix64(seed ^ 3L));
-					if (kRank < keepProb && isAllowed(px, py, rad, ownStreetKey, insideWall, hasWall, wallPolyFt,
-							districts, blockedPolysFt, blockedBbs, hardPolysFt, hardBbs, wideRivers, lakePolysFt,
-							lakeBbs, sea, streetGrid, streetGridCell)
+					if (kRank < keepProb
+							&& isAllowed(px, py, rad, ownStreetKey, insideWall, allWalls, closedWalls, urbanClosedWalls,
+									districts, blockedPolysFt, blockedBbs, hardPolysFt, hardBbs, wideRivers,
+									lakePolysFt, lakeBbs, sea, streetGrid, streetGridCell)
 							&& isFreeOfHouses(px, py, rad, occGrid, occCell)) {
 						double rotDeg = angDeg + (CartoMath.unitDouble(CartoMath.mix64(seed ^ 4L)) - 0.5) * 6.5;
 						int roofRgb = pickRoof(CartoMath.mix64(seed ^ 5L),
@@ -322,12 +382,23 @@ public final class SettlementFabric {
 	}
 
 	private static boolean inUrbanBounds(
-		double px, double py, boolean hasWall, double[][] wallPolyFt, List<DistrictInput> districts) {
-		if (hasWall) {
-			return CartoGeometry.pointInPolygon(px, py, wallPolyFt);
+		double px, double py, List<double[][]> closedWalls, List<double[][]> urbanClosedWalls,
+		List<ResolvedDistrict> districts) {
+		// Reject points inside private/non-residential closed enclosures (e.g. an undistricted cathedral close)
+		for (double[][] cw : closedWalls) {
+			if (!urbanClosedWalls.contains(cw) && CartoGeometry.pointInPolygon(px, py, cw)) {
+				return false;
+			}
 		}
-		for (DistrictInput d : districts) {
-			if (d.polyFt() != null && d.polyFt().length >= 3 && CartoGeometry.pointInPolygon(px, py, d.polyFt())) {
+		for (ResolvedDistrict rd : districts) {
+			if (CartoGeometry.pointInPolygon(px, py, rd.input().polyFt())) {
+				if (rd.enclosingWallFt() == null || CartoGeometry.pointInPolygon(px, py, rd.enclosingWallFt())) {
+					return true;
+				}
+			}
+		}
+		for (double[][] uw : urbanClosedWalls) {
+			if (CartoGeometry.pointInPolygon(px, py, uw)) {
 				return true;
 			}
 		}
@@ -335,25 +406,31 @@ public final class SettlementFabric {
 	}
 
 	private static boolean isAllowed(
-		double px, double py, double radFt, String ownStreetKey, boolean insideWall, boolean hasWall,
-		double[][] wallPolyFt, List<DistrictInput> districts, List<double[][]> blockedPolysFt,
-		List<double[]> blockedBbs, List<double[][]> hardPolysFt, List<double[]> hardBbs, List<RiverInput> wideRivers,
-		List<double[][]> lakePolysFt, List<double[]> lakeBbs, SeaGeometry sea, Map<Long, List<StreetSeg>> streetGrid,
-		double streetGridCell) {
+		double px, double py, double radFt, String ownStreetKey, boolean insideWall, List<WallInput> allWalls,
+		List<double[][]> closedWalls, List<double[][]> urbanClosedWalls, List<ResolvedDistrict> districts,
+		List<double[][]> blockedPolysFt, List<double[]> blockedBbs, List<double[][]> hardPolysFt,
+		List<double[]> hardBbs, List<RiverInput> wideRivers, List<double[][]> lakePolysFt, List<double[]> lakeBbs,
+		SeaGeometry sea, Map<Long, List<StreetSeg>> streetGrid, double streetGridCell) {
 
 		if (insideWall) {
-			if (hasWall) {
-				if (!CartoGeometry.pointInPolygon(px, py, wallPolyFt)
-						|| CartoGeometry.distanceToPolyline(px, py, wallPolyFt, true) < radFt + 28.0) {
-					return false;
-				}
-			} else if (!inUrbanBounds(px, py, false, null, districts)) {
+			if (!inUrbanBounds(px, py, closedWalls, urbanClosedWalls, districts)) {
 				return false;
 			}
-		} else if (hasWall) {
-			if (CartoGeometry.pointInPolygon(px, py, wallPolyFt)
-					|| CartoGeometry.distanceToPolyline(px, py, wallPolyFt, true) < radFt + 40.0) {
-				return false;
+			for (WallInput w : allWalls) {
+				if (CartoGeometry.distanceToPolyline(px, py, w.curveFt(), w.closed()) < radFt + 28.0) {
+					return false;
+				}
+			}
+		} else {
+			for (double[][] cw : closedWalls) {
+				if (CartoGeometry.pointInPolygon(px, py, cw)) {
+					return false;
+				}
+			}
+			for (WallInput w : allWalls) {
+				if (CartoGeometry.distanceToPolyline(px, py, w.curveFt(), w.closed()) < radFt + 40.0) {
+					return false;
+				}
 			}
 		}
 
@@ -447,11 +524,12 @@ public final class SettlementFabric {
 		acc.add(new GeneratedHouse(id, px, py, wFt, dFt, rotDeg, roofRgb, hashRank, shape, shapeSeed));
 	}
 
-	private static DistrictInput findDistrict(double px, double py, List<DistrictInput> districts) {
+	private static DistrictInput findDistrict(double px, double py, List<ResolvedDistrict> districts) {
 		if (districts != null) {
-			for (DistrictInput d : districts) {
-				if (d.polyFt() != null && d.polyFt().length >= 3 && CartoGeometry.pointInPolygon(px, py, d.polyFt())) {
-					return d;
+			for (ResolvedDistrict rd : districts) {
+				if (CartoGeometry.pointInPolygon(px, py, rd.input().polyFt()) && (rd.enclosingWallFt() == null
+						|| CartoGeometry.pointInPolygon(px, py, rd.enclosingWallFt()))) {
+					return rd.input();
 				}
 			}
 		}
