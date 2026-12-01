@@ -1009,7 +1009,9 @@ public final class CharacterService {
 		}
 		Origins.appendSheet(tx, rules, c, m, detail);
 		m.put("money", money(c.lng("money_cp")));
-		if ("ACTIVE".equals(c.str("lifecycle"))) {
+		boolean importedCarried = Boolean.TRUE.equals(c.map("creation_json").get("imported"))
+				&& !Boolean.TRUE.equals(c.map("creation_json").get("grant_starting_equipment"));
+		if ("ACTIVE".equals(c.str("lifecycle")) || importedCarried) {
 			m.put("armor_class",
 					RuntimeService.usesStatBlock(tx, c)
 							? Map.of("value", RuntimeService.armorClass(tx, rules, c), "basis", "stat block")

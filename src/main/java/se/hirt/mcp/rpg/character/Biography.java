@@ -257,7 +257,7 @@ public final class Biography {
 				throw RpgException.invalidArgument("A want's status is OPEN, DONE or ABANDONED.");
 			}
 			want.put("status", status);
-			String now = GameTime.render(GameTime.currentSeq(tx, campaignId));
+			String now = GameTime.render(currentSeqOrDefault(tx, campaignId));
 			if (want.get("since") == null) {
 				want.put("since", now);
 			}
@@ -401,9 +401,18 @@ public final class Biography {
 			throw RpgException.invalidArgument("Every entry of '" + key + "' needs a note.");
 		}
 		if (!out.containsKey(stamp)) {
-			out.put(stamp, GameTime.render(GameTime.currentSeq(tx, campaignId)));
+			out.put(stamp, GameTime.render(currentSeqOrDefault(tx, campaignId)));
 		}
 		return out;
+	}
+
+	private static long currentSeqOrDefault(Tx tx, long campaignId) {
+		return tx.queryOne("SELECT seq FROM game_clock WHERE campaign_id = ?", campaignId).map(r -> r.lng("seq"))
+				.orElseGet(() -> tx
+						.queryOne("SELECT payload_json FROM campaign_setup_draft WHERE campaign_id = ?", campaignId)
+						.map(r -> r.map("payload_json").get("import") instanceof Map<?, ?> imp
+								&& imp.get("source_clock_seq") instanceof Number n ? n.longValue() : 8 * 60L)
+						.orElse(8 * 60L));
 	}
 
 	/**

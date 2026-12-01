@@ -127,20 +127,23 @@ public class RpgTools {
 
 	// ── Campaign setup & house rules ───────────────────────────────────
 
-	@Tool(name = "campaign_setup", description = "Resumable campaign setup interview and standing house rules (see get_instructions topic SETUP). Actions: "
+	@Tool(name = "campaign_setup", description = "Resumable campaign setup interview, cross-campaign character/world import & redaction, and standing house rules (see get_instructions topic SETUP). Actions: "
 			+ "GET (read) {}; "
 			+ "UPDATE (mut) {changes, expected_revision?} (legal choices come from returned decisions); "
 			+ "VALIDATE (read) {}; " + "COMMIT (mut) {expected_revision?}; "
 			+ "PARTY_DESIGN (mut) {preferences, expected_revision?}; "
-			+ "HOUSE_RULES (mut) {rules?, mode?: ADD|REMOVE|REPLACE}.", annotations = @Tool.Annotations(destructiveHint = false, openWorldHint = false))
-	ToolResponse campaignSetup(@ToolArg(description = "GET | UPDATE | VALIDATE | COMMIT | PARTY_DESIGN | HOUSE_RULES")
-	String action, @ToolArg(description = CAMP)
-	String campaign, @ToolArg(description = OP, required = false)
-	String operation_id, @ToolArg(description = PARAMS, required = false)
-	Map<String, Object> params) {
+			+ "HOUSE_RULES (mut) {rules?, mode?: ADD|REMOVE|REPLACE}; " + "IMPORT_OPTIONS (read) {source_campaign?}; "
+			+ "IMPORT (mut, setup) {source_campaign, mode: CHARACTER|CHARACTERS|WORLD, characters?, player_character?, party_characters?, player_controlled?, options?, expected_revision?}; "
+			+ "REDACT (mut) {redactions, reason?, expected_revision?}.", annotations = @Tool.Annotations(destructiveHint = false, openWorldHint = false))
+	ToolResponse campaignSetup(
+		@ToolArg(description = "GET | UPDATE | VALIDATE | COMMIT | PARTY_DESIGN | HOUSE_RULES | IMPORT_OPTIONS | IMPORT | REDACT")
+		String action, @ToolArg(description = CAMP)
+		String campaign, @ToolArg(description = OP, required = false)
+		String operation_id, @ToolArg(description = PARAMS, required = false)
+		Map<String, Object> params) {
 		return ToolSupport.run("campaign_setup", () -> {
-			String act = ToolArgs.action("campaign_setup", action,
-					List.of("GET", "UPDATE", "VALIDATE", "COMMIT", "PARTY_DESIGN", "HOUSE_RULES"));
+			String act = ToolArgs.action("campaign_setup", action, List.of("GET", "UPDATE", "VALIDATE", "COMMIT",
+					"PARTY_DESIGN", "HOUSE_RULES", "IMPORT_OPTIONS", "IMPORT", "REDACT"));
 			String c = ToolArgs.reqCampaign("campaign_setup", act, campaign);
 			return switch (act) {
 			case "GET" -> {
@@ -177,6 +180,27 @@ public class RpgTools {
 				String op = ToolArgs.reqOp("campaign_setup", act, operation_id);
 				ToolArgs a = ToolArgs.of("campaign_setup", act, "CORE", params, "rules?, mode?", "rules", "mode");
 				yield engine.sessions().updateHouseRules(op, c, a.optList("rules"), a.optStr("mode"));
+			}
+			case "IMPORT_OPTIONS" -> {
+				ToolArgs a = ToolArgs.of("campaign_setup", act, "SETUP", params, "source_campaign?", "source_campaign");
+				yield engine.campaigns().imports().importOptions(c, a.optStr("source_campaign"));
+			}
+			case "IMPORT" -> {
+				String op = ToolArgs.reqOp("campaign_setup", act, operation_id);
+				ToolArgs a = ToolArgs.of("campaign_setup", act, "SETUP", params,
+						"source_campaign, mode, characters?, player_character?, party_characters?, player_controlled?, options?, expected_revision?",
+						"source_campaign", "mode", "characters", "player_character", "party_characters",
+						"player_controlled", "options", "expected_revision");
+				var copyParams = new LinkedHashMap<>(params == null ? Map.of() : params);
+				copyParams.remove("expected_revision");
+				yield engine.campaigns().imports().importMaterial(op, c, a.optLong("expected_revision"), copyParams);
+			}
+			case "REDACT" -> {
+				String op = ToolArgs.reqOp("campaign_setup", act, operation_id);
+				ToolArgs a = ToolArgs.of("campaign_setup", act, "SETUP", params,
+						"redactions, reason?, expected_revision?", "redactions", "reason", "expected_revision");
+				yield engine.campaigns().imports().redact(op, c, a.optLong("expected_revision"), a.reqMap("redactions"),
+						a.optStr("reason"));
 			}
 			default -> throw new IllegalStateException(act);
 			};

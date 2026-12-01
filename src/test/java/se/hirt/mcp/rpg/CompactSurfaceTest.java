@@ -104,8 +104,8 @@ class CompactSurfaceTest {
 		assertTrue(descChars < 16_000, "Tool descriptions grew too large: " + descChars + " chars");
 		assertTrue(argChars < 6_000, "Arg descriptions grew too large: " + argChars + " chars");
 
-		// Every one of the 120 internal operations maps 1-to-1 to a real exposed MCP tool and action.
-		assertEquals(120, ToolOperations.all().size());
+		// Every one of the 123 internal operations maps 1-to-1 to a real exposed MCP tool and action.
+		assertEquals(123, ToolOperations.all().size());
 		Map<String, Set<String>> actionsByTool = new LinkedHashMap<>();
 		for (var entry : ToolOperations.all().entrySet()) {
 			String internal = entry.getKey();

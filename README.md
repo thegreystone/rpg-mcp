@@ -214,6 +214,10 @@ Roughly in order, you will be asked about:
 
 - **Content profile** — tone, themes, and what stays off the table. The AI asks your age early; only the
   derived content cap is stored, never the age.
+- **Carry-over (optional)** — when you have earlier campaigns, you can bring over a character, a set of
+  characters (keeping their levels, character sheets, gear and relationships), or an entire world with its
+  maps, people and history into a brand-new epic adventure loop — and redact any history, relationships or
+  sheet details you want changed in the new campaign.
 - **Experience** — the flavour of fantasy. The default is a Baldur's Gate-style fantasy epic: a
   world-threatening plot, vivid companions with their own agendas, romance that develops naturally, hard
   choices with lasting consequences, and a world where almost anyone can die.

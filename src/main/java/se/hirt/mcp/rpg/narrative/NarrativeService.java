@@ -637,6 +637,11 @@ public final class NarrativeService {
 			for (Row w : tx.query(
 					"SELECT * FROM world_event WHERE campaign_id = ? AND visibility <> 'DIRECTOR_ONLY' AND (game_seq IS NULL OR game_seq <= ?) ORDER BY game_seq DESC, id DESC",
 					campaignId, now)) {
+				Map<String, Object> wePayload = w.isNull("payload_json") ? Map.of() : w.map("payload_json");
+				if ("RESOLVED".equalsIgnoreCase(String.valueOf(wePayload.get("status")))
+						|| Boolean.TRUE.equals(wePayload.get("retired"))) {
+					continue;
+				}
 				List<Object> channels = w.isNull("channels_json") ? List.of() : w.list("channels_json");
 				if (!ch.equals("ANY") && !channels.contains(ch) && !channels.contains("ANY")) {
 					continue;
@@ -698,7 +703,15 @@ public final class NarrativeService {
 		ctx.put("scope", scope);
 		ctx.put("game_time", tx.queryOne("SELECT seq FROM game_clock WHERE campaign_id = ?", campaignId)
 				.map(r -> GameTime.toMap(tx, campaignId, r.lng("seq"))).orElse(null));
-		ctx.put("adventure", campaign.isNull("adventure_json") ? Map.of() : campaign.map("adventure_json"));
+		Map<String, Object> adventureMap = campaign.isNull("adventure_json") ? Map.of()
+				: campaign.map("adventure_json");
+		ctx.put("adventure", adventureMap);
+		if (adventureMap.get("resolved_lore") != null) {
+			ctx.put("resolved_lore", adventureMap.get("resolved_lore"));
+		}
+		if (adventureMap.get("retired_themes") != null) {
+			ctx.put("retired_themes", adventureMap.get("retired_themes"));
+		}
 		Map<String, Object> prefs = campaign.map("preferences_json");
 		ctx.put("experience_preferences", SetupDraft.effectiveExperience(prefs.get("experience")));
 		ctx.put("party_preferences", prefs.get("party"));
@@ -786,6 +799,10 @@ public final class NarrativeService {
 							+ "safely; a proud one wants to be asked. The want to stop, to slow, or to keep one thing off the table is "
 							+ "as real a want as any and is proposed the same way. Read done_at: a want fulfilled tonight is not asked "
 							+ "for again tomorrow; it grows.");
+		}
+		if (adventureMap.get("resolved_lore") != null || adventureMap.get("retired_themes") != null) {
+			guidance.add(
+					"Resolved lore and retired_themes from previous campaigns are closed chapters: treat them strictly as settled history and never re-open, foreshadow or resurrect them as active threats, story beats, world events or faction pressures.");
 		}
 		ctx.put("guidance", guidance);
 		return ctx;

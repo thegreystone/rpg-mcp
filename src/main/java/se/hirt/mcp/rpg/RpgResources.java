@@ -76,6 +76,7 @@ public class RpgResources {
 		var caps = new LinkedHashMap<String, Object>();
 		caps.put("rulesets", true);
 		caps.put("setup", true);
+		caps.put("campaign_import", true);
 		caps.put("character_creation", true);
 		caps.put("checks", true);
 		caps.put("ledger", true);

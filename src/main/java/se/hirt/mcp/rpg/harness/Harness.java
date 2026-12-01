@@ -48,14 +48,15 @@ import java.util.Set;
 public final class Harness {
 
 	private static final List<String> SETUP_TOOLS = List.of("get_setup_state", "update_campaign_setup",
-			"validate_campaign_setup", "create_character_draft", "get_character_choices", "generate_ability_scores",
+			"validate_campaign_setup", "get_campaign_import_options", "import_campaign_material",
+			"redact_campaign_material", "create_character_draft", "get_character_choices", "generate_ability_scores",
 			"update_character_draft", "validate_character_draft", "commit_character_draft", "update_party_design",
 			"define_content", "complete_campaign");
 
 	private static final List<String> READ_TOOLS = List.of("get_instructions", "get_server_state", "open_campaign",
-			"get_character_sheet", "query_memories", "query_timeline", "get_continuation_options",
-			"get_content_definitions", "search_rules", "get_encounter_state", "get_party", "get_relationship",
-			"get_level_up_choices", "validate_level_up", "get_context", "get_diegetic_information",
+			"get_campaign_import_options", "get_character_sheet", "query_memories", "query_timeline",
+			"get_continuation_options", "get_content_definitions", "search_rules", "get_encounter_state", "get_party",
+			"get_relationship", "get_level_up_choices", "validate_level_up", "get_context", "get_diegetic_information",
 			"get_director_context", "get_accounts", "list_cash_flows", "find", "get_chronicle_material",
 			"get_map_context", "find_maps", "validate_map_preparation", "render_map", "preview_spatial_action",
 			"get_actor_perception", "get_patrol_state", "get_travel_state", "export_map_bundle", "world_map_schema",
@@ -82,22 +83,22 @@ public final class Harness {
 			ops.addAll(SETUP_TOOLS);
 			ops.add("commit_campaign_setup");
 		}
-		case READY_TO_PLAY,
-				SESSION_SUSPEND ->
+		case READY_TO_PLAY, SESSION_SUSPEND ->
 			ops.addAll(List.of("bootstrap_session", "get_character_sheet", "query_memories", "query_timeline",
 					"get_continuation_options", "restore_checkpoint", "materialize_location", "upsert_narrative_state",
 					"commit_director_changes", "apply_gm_override", "prepare_spells", "update_character",
-					"update_house_rules", "complete_campaign", "set_calendar", "create_account", "transfer_money",
-					"define_cash_flow", "update_cash_flow", "write_chronicle"));
+					"update_house_rules", "redact_campaign_material", "complete_campaign", "set_calendar",
+					"create_account", "transfer_money", "define_cash_flow", "update_cash_flow", "write_chronicle"));
 		case EXPLORATION -> ops.addAll(List.of("bootstrap_session", "get_character_sheet", "resolve_check", "roll_dice",
 				"record_memory", "query_memories", "query_timeline", "advance_time", "create_checkpoint",
 				"get_continuation_options", "restore_checkpoint", "transfer_item", "give_money", "equip_item", "trade",
 				"grant_loot", "set_calendar", "create_account", "transfer_money", "define_cash_flow",
 				"update_cash_flow", "define_content", "materialize_character", "start_encounter", "recover_ammunition",
 				"apply_runtime_change", "award_xp", "transfer_player_control", "begin_level_up", "update_character",
-				"update_party_membership", "update_relationship", "update_house_rules", "materialize_location",
-				"move_party", "upsert_narrative_state", "commit_director_changes", "perform_rest", "apply_gm_override",
-				"cast_spell", "prepare_spells", "suspend_session", "complete_campaign", "write_chronicle"));
+				"update_party_membership", "update_relationship", "update_house_rules", "redact_campaign_material",
+				"materialize_location", "move_party", "upsert_narrative_state", "commit_director_changes",
+				"perform_rest", "apply_gm_override", "cast_spell", "prepare_spells", "suspend_session",
+				"complete_campaign", "write_chronicle"));
 		// bootstrap_session is legal in every play state: a conversation that ends mid-fight, mid-level-up or at a
 		// continuation decision must be able to rebuild its context, and bootstrap keeps that state.
 		case LEVEL_UP -> ops.addAll(List.of("bootstrap_session", "get_level_up_choices", "update_level_up",

@@ -511,6 +511,12 @@ public final class SessionService {
 		var adv = new LinkedHashMap<String, Object>();
 		adv.put("premise", adventure.get("premise"));
 		adv.put("immediate_goal", adventure.get("immediate_goal"));
+		if (adventure.get("resolved_lore") != null) {
+			adv.put("resolved_lore", adventure.get("resolved_lore"));
+		}
+		if (adventure.get("retired_themes") != null) {
+			adv.put("retired_themes", adventure.get("retired_themes"));
+		}
 		var gmOnly = new LinkedHashMap<String, Object>();
 		gmOnly.put("visibility", "GM_ONLY");
 		gmOnly.put("background_truth", adventure.get("background_truth"));

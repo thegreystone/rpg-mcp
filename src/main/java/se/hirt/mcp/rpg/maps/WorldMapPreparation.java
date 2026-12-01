@@ -26,6 +26,11 @@ public final class WorldMapPreparation {
 			Row campaign = tx.get("campaign", campaignId);
 			return WorldMapService.createFromAdventureInTx(tx, campaign, openingId, spec);
 		}
+		List<Row> existingSheets = tx.query("SELECT * FROM world_sheet WHERE campaign_id = ? ORDER BY id LIMIT 16",
+				campaignId);
+		if (!existingSheets.isEmpty()) {
+			return map("status", "AVAILABLE", "sheets", summarizeSheets(existingSheets));
+		}
 		return map("status", "SHEET_NEEDED", "next_operation", "world_map:FACTS", "suggested_operations",
 				List.of("world_map:FACTS", "world_map:SHEET"), "note",
 				"No world map sheet yet. Call world_map:FACTS on the campaign region, then author a sheet with world_map:SHEET and world_map:PUT.");

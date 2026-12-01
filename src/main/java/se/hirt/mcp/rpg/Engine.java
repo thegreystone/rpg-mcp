@@ -96,7 +96,8 @@ public final class Engine implements AutoCloseable {
 		db.configureRollService(this.roller);
 		SeedImporter.importIfMissing(db, SeedImporter.DEFAULT_RULESET);
 		this.rules = new RulesData(db);
-		this.campaigns = new CampaignService(db, rules, session, serverVersion);
+		this.mapAssets = new se.hirt.mcp.rpg.maps.AssetService(databaseFile.toAbsolutePath().getParent());
+		this.campaigns = new CampaignService(db, rules, session, mapAssets, serverVersion);
 		this.characters = new CharacterService(db, rules, this.roller);
 		this.encounters = new EncounterService(db, rules, this.roller, characters);
 		this.runtime = new RuntimeService(db, rules, this.roller, characters);
@@ -118,7 +119,6 @@ public final class Engine implements AutoCloseable {
 		this.inventory = new InventoryService(db, rules);
 		this.maps = new se.hirt.mcp.rpg.maps.MapAuthoringService(db, rules);
 		this.scenes = new se.hirt.mcp.rpg.maps.SceneService(db, rules);
-		this.mapAssets = new se.hirt.mcp.rpg.maps.AssetService(databaseFile.toAbsolutePath().getParent());
 		this.mapRenderer = new se.hirt.mcp.rpg.maps.MapRenderer();
 		this.worldMaps = new se.hirt.mcp.rpg.maps.carto.WorldMapService(db, databaseFile.toAbsolutePath().getParent());
 	}

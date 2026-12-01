@@ -37,6 +37,7 @@ import se.hirt.mcp.rpg.harness.HarnessState;
 import se.hirt.mcp.rpg.harness.ToolOperations;
 import se.hirt.mcp.rpg.inventory.InventoryService;
 import se.hirt.mcp.rpg.ledger.LedgerService;
+import se.hirt.mcp.rpg.maps.AssetService;
 import se.hirt.mcp.rpg.persistence.Database;
 import se.hirt.mcp.rpg.persistence.Row;
 import se.hirt.mcp.rpg.persistence.Tx;
@@ -63,13 +64,24 @@ public final class CampaignService {
 	private final ServerSession session;
 	private final String serverVersion;
 	private final CharacterChoices choices;
+	private final CampaignImportService imports;
 
 	public CampaignService(Database db, RulesData rules, ServerSession session, String serverVersion) {
+		this(db, rules, session, null, serverVersion);
+	}
+
+	public CampaignService(Database db, RulesData rules, ServerSession session, AssetService assets,
+			String serverVersion) {
 		this.db = db;
 		this.rules = rules;
 		this.session = session;
 		this.serverVersion = serverVersion;
 		this.choices = new CharacterChoices(rules);
+		this.imports = new CampaignImportService(db, rules, assets, this);
+	}
+
+	public CampaignImportService imports() {
+		return imports;
 	}
 
 	// ── get_server_state ───────────────────────────────────────────────
@@ -261,6 +273,10 @@ public final class CampaignService {
 		return db.read(tx -> setupStateOf(tx, Harness.campaign(tx, campaignRef)));
 	}
 
+	Map<String, Object> setupStateInTx(Tx tx, Row campaign) {
+		return setupStateOf(tx, campaign);
+	}
+
 	private Map<String, Object> setupStateOf(Tx tx, Row campaign) {
 		Row draftRow = draftRow(tx, campaign.id());
 		SetupDraft draft = new SetupDraft(draftRow.map("payload_json"));
@@ -385,6 +401,40 @@ public final class CampaignService {
 						.policyDenied("Profile " + profile + " exceeds the player's cap " + draft.maxProfile() + ".");
 			}
 			draft.sectionOrCreate("content_profile").put("profile", profile);
+			if (!"PEGI_18".equals(profile)) {
+				CampaignImportService.stripIntimateMaterialInCampaign(tx, campaignId);
+			}
+		}
+		case "import" -> {
+			if (value == null || "NONE".equalsIgnoreCase(value.toString().trim())) {
+				draft.sectionOrCreate("import").put("mode", "NONE");
+			} else if (value instanceof Map<?, ?> im) {
+				Map<String, Object> imp = draft.sectionOrCreate("import");
+				if (im.containsKey("mode") && "NONE".equalsIgnoreCase(String.valueOf(im.get("mode")))) {
+					imp.put("mode", "NONE");
+				}
+				if (im.get("redactions_reviewed") instanceof Boolean rr) {
+					imp.put("redactions_reviewed", rr);
+				}
+				if (im.get("party_characters") instanceof List<?> pcs) {
+					var validated = new ArrayList<String>();
+					for (Object o : pcs) {
+						Row pcRow = se.hirt.mcp.rpg.character.CharacterService.character(tx, campaignId,
+								String.valueOf(o));
+						validated.add(Ref.of(Ref.CHARACTER, pcRow.id()));
+					}
+					imp.put("party_characters", validated);
+				}
+				if (im.containsKey("retired_themes")) {
+					imp.put("retired_themes", im.get("retired_themes"));
+				}
+				if (im.containsKey("resolved_lore")) {
+					imp.put("resolved_lore", im.get("resolved_lore"));
+				}
+			} else {
+				throw RpgException.invalidArgument(
+						"Use campaign_setup:IMPORT to copy from another campaign, or pass 'NONE' / {\"redactions_reviewed\": true} here.");
+			}
 		}
 		case "experience" -> mergeSection(draft, key, value);
 		case "party" -> mergeSection(draft, key,
@@ -448,8 +498,9 @@ public final class CampaignService {
 		case "player_character" -> {
 			long id = Ref.id(String.valueOf(value), Ref.CHARACTER);
 			Row c = tx.find("character", id).orElseThrow(() -> RpgException.notFound("Character " + value));
-			if (c.lng("campaign_id") != campaignId || "ARCHIVED".equals(c.str("lifecycle"))) {
-				throw RpgException.invalidArgument(value + " is not a usable character of this campaign.");
+			if (c.lng("campaign_id") != campaignId || "ARCHIVED".equals(c.str("lifecycle"))
+					|| "DEAD".equals(c.str("life_state"))) {
+				throw RpgException.invalidArgument(value + " is not a usable living character of this campaign.");
 			}
 			draft.payload().put("player_character", Ref.of(Ref.CHARACTER, id));
 		}
@@ -541,42 +592,90 @@ public final class CampaignService {
 			}
 			Map<String, Object> adventure = draft.section("adventure");
 
-			// Clock
+			// Clock (preserve imported world clock sequence unless adventure.start_time sets one)
+			Map<String, Object> imp = draft.section("import");
+			long defaultStartSeq = imp != null && imp.get("source_clock_seq") instanceof Number n ? n.longValue()
+					: 8 * 60L;
+			int secondOffset = (adventure.get("start_time") == null && imp != null
+					&& imp.get("source_second_offset") instanceof Number so) ? so.intValue() : 0;
 			long startSeq = adventure.get("start_time") instanceof String s && !s.isBlank() ? GameTime.parse(s)
-					: 8 * 60;
+					: defaultStartSeq;
 			var clock = new LinkedHashMap<String, Object>();
 			clock.put("campaign_id", campaignId);
 			clock.put("calendar_json", Json.write(Map.of("type", "SIMPLE_DAY_CLOCK", "ref", GameTime.CALENDAR)));
 			clock.put("instant", GameTime.render(startSeq));
 			clock.put("seq", startSeq);
+			clock.put("second_offset", secondOffset);
 			tx.insert("game_clock", clock);
+			if (startSeq > defaultStartSeq) {
+				se.hirt.mcp.rpg.session.Calendar cal = se.hirt.mcp.rpg.session.Calendar.forCampaign(campaign);
+				for (Row cf : tx.query(
+						"SELECT * FROM cash_flow WHERE campaign_id = ? AND active = 1 AND next_due_seq IS NOT NULL AND next_due_seq <= ?",
+						campaignId, startSeq)) {
+					Long rebased = se.hirt.mcp.rpg.economy.CashFlowService.nextDue(cf.map("schedule_json"), cal,
+							startSeq, cf.lng("start_seq"), cf.lng("end_seq"));
+					var cfCols = new LinkedHashMap<String, Object>();
+					cfCols.put("next_due_seq", rebased);
+					if (rebased == null) {
+						cfCols.put("active", 0L);
+					}
+					cfCols.put("revision", cf.lng("revision") + 1);
+					tx.update("cash_flow", cf.id(), cfCols);
+				}
+			}
 
-			// Opening location
+			// Opening location (reuse an imported location when referenced by location:N or matching name)
 			Map<String, Object> loc = SetupDraft.openingLocation(adventure);
-			var locCols = new LinkedHashMap<String, Object>();
-			locCols.put("campaign_id", campaignId);
-			String kind = loc.get("kind") == null ? "SETTLEMENT" : loc.get("kind").toString().toUpperCase();
-			locCols.put("kind", List.of("REGION", "SETTLEMENT", "DISTRICT", "SITE", "BUILDING", "AREA").contains(kind)
-					? kind : "SETTLEMENT");
-			locCols.put("name", loc.get("name"));
-			locCols.put("description", loc.get("description"));
-			locCols.put("materialization", "SEMANTIC");
-			locCols.put("revision", 0);
-			long locationId = tx.insert("location", locCols);
+			String explicitLocRef = SetupDraft.openingLocationRef(adventure);
+			Long existingLocId = null;
+			if (explicitLocRef != null) {
+				existingLocId = Ref.id(explicitLocRef, Ref.LOCATION);
+			} else if (draft.hasWorldImport() && loc.get("name") instanceof String ln && !ln.isBlank()) {
+				existingLocId = tx.queryOne(
+						"SELECT id FROM location WHERE campaign_id = ? AND lower(name) = lower(?) ORDER BY id LIMIT 1",
+						campaignId, ln.trim()).map(Row::id).orElse(null);
+			}
+			long locationId;
+			if (existingLocId != null) {
+				locationId = existingLocId;
+				if (loc.get("description") instanceof String desc && !desc.isBlank()) {
+					Row existingLoc = tx.get("location", locationId);
+					tx.update("location", locationId,
+							Map.of("description", desc, "revision", existingLoc.lng("revision") + 1));
+				}
+			} else {
+				var locCols = new LinkedHashMap<String, Object>();
+				locCols.put("campaign_id", campaignId);
+				String kind = loc.get("kind") == null ? "SETTLEMENT" : loc.get("kind").toString().toUpperCase();
+				locCols.put("kind",
+						List.of("REGION", "SETTLEMENT", "DISTRICT", "SITE", "BUILDING", "AREA").contains(kind) ? kind
+								: "SETTLEMENT");
+				locCols.put("name", loc.get("name"));
+				locCols.put("description", loc.get("description"));
+				locCols.put("materialization", "SEMANTIC");
+				locCols.put("revision", 0);
+				locationId = tx.insert("location", locCols);
+			}
+			String openingLocationName = tx.get("location", locationId).str("name");
 
-			// Promote finalized characters
+			// Promote finalized characters (preserving carried sheets/inventory on imported characters)
 			var activated = new ArrayList<String>();
 			var startingEquipment = new LinkedHashMap<String, Object>();
 			long pcId = draft.playerCharacterId();
 			for (Row c : tx.query(
 					"SELECT * FROM character WHERE campaign_id = ? AND lifecycle = 'FINALIZED_DRAFT' ORDER BY id",
 					campaignId)) {
-				Map<String, Object> equipment = InventoryService.grantStartingEquipment(tx, rules, campaignId, c);
-				startingEquipment.put(Ref.of(Ref.CHARACTER, c.id()), equipment);
+				Map<String, Object> creation = c.isNull("creation_json") ? Map.of() : c.map("creation_json");
+				boolean keepImportedGear = Boolean.TRUE.equals(creation.get("imported"))
+						&& !Boolean.TRUE.equals(creation.get("grant_starting_equipment"));
 				var cols = new LinkedHashMap<String, Object>();
 				cols.put("lifecycle", "ACTIVE");
-				cols.put("current_hp", c.lng("max_hp"));
-				cols.put("money_cp", equipment.get("money_cp"));
+				cols.put("current_hp", "DEAD".equals(c.str("life_state")) ? 0 : c.lng("max_hp"));
+				if (!keepImportedGear) {
+					Map<String, Object> equipment = InventoryService.grantStartingEquipment(tx, rules, campaignId, c);
+					startingEquipment.put(Ref.of(Ref.CHARACTER, c.id()), equipment);
+					cols.put("money_cp", equipment.get("money_cp"));
+				}
 				cols.put("location_id", locationId);
 				cols.put("revision", c.lng("revision") + 1);
 				tx.update("character", c.id(), cols);
@@ -584,6 +683,14 @@ public final class CampaignService {
 				se.hirt.mcp.rpg.character.Origins.initializeResources(tx, rules, tx.get("character", c.id()));
 				activated.add(Ref.of(Ref.CHARACTER, c.id()));
 				tx.touched(Ref.of(Ref.CHARACTER, c.id()), c.lng("revision") + 1);
+			}
+			// If an imported ACTIVE world character was chosen as player_character, place them at opening_location
+			Row pcBefore = tx.get("character", pcId);
+			if (!activated.contains(Ref.of(Ref.CHARACTER, pcId))) {
+				tx.update("character", pcId,
+						Map.of("location_id", locationId, "revision", pcBefore.lng("revision") + 1));
+				activated.add(Ref.of(Ref.CHARACTER, pcId));
+				tx.touched(Ref.of(Ref.CHARACTER, pcId), pcBefore.lng("revision") + 1);
 			}
 
 			// Control and party
@@ -595,6 +702,23 @@ public final class CampaignService {
 			control.put("active", 1);
 			tx.insert("player_control_assignment", control);
 
+			Set<Long> startingPartyIds = new LinkedHashSet<>();
+			startingPartyIds.add(pcId);
+			if (imp != null && imp.get("party_characters") instanceof List<?> pcs) {
+				for (Object o : pcs) {
+					long cid = Ref.id(String.valueOf(o), Ref.CHARACTER);
+					Row comp = tx.find("character", cid).orElse(null);
+					if (comp != null && comp.lng("campaign_id") == campaignId && "ACTIVE".equals(comp.str("lifecycle"))
+							&& !"DEAD".equals(comp.str("life_state"))) {
+						startingPartyIds.add(cid);
+						if (!Objects.equals(comp.lng("location_id"), locationId)) {
+							tx.update("character", cid,
+									Map.of("location_id", locationId, "revision", comp.lng("revision") + 1));
+						}
+					}
+				}
+			}
+
 			// Setup ledger event first so the membership can reference it (I-18)
 			Row pc = tx.get("character", pcId);
 			String title = campaign.str("title");
@@ -604,20 +728,22 @@ public final class CampaignService {
 			long eventId = LedgerService
 					.append(tx, campaignId,
 							new LedgerService.EventSpec("CAMPAIGN_STARTED",
-									pc.str("name") + " begins the campaign \"" + title + "\" at " + loc.get("name")
+									pc.str("name") + " begins the campaign \"" + title + "\" at " + openingLocationName
 											+ ".",
-									List.of(pcId), "MAJOR", "PARTY_KNOWN", "GM", null, locationId, null,
-									Map.of("immediate_goal", adventure.get("immediate_goal"))));
+									new ArrayList<>(startingPartyIds), "MAJOR", "PARTY_KNOWN", "GM", null, locationId,
+									null, Map.of("immediate_goal", adventure.get("immediate_goal"))));
 
-			var membership = new LinkedHashMap<String, Object>();
-			membership.put("campaign_id", campaignId);
-			membership.put("character_id", pcId);
-			membership.put("state", "ACTIVE");
-			membership.put("joined_time", GameTime.render(startSeq));
-			membership.put("joined_seq", startSeq);
-			membership.put("cause_event_id", eventId);
-			membership.put("notes", "player character");
-			tx.insert("party_membership", membership);
+			for (Long memberId : startingPartyIds) {
+				var membership = new LinkedHashMap<String, Object>();
+				membership.put("campaign_id", campaignId);
+				membership.put("character_id", memberId);
+				membership.put("state", "ACTIVE");
+				membership.put("joined_time", GameTime.render(startSeq));
+				membership.put("joined_seq", startSeq);
+				membership.put("cause_event_id", eventId);
+				membership.put("notes", memberId == pcId ? "player character" : "imported starting companion");
+				tx.insert("party_membership", membership);
+			}
 
 			// Immediate goal as an available story beat
 			var beat = new LinkedHashMap<String, Object>();
@@ -645,8 +771,40 @@ public final class CampaignService {
 					se.hirt.mcp.rpg.maps.WorldMapPreparation.initialize(tx, rules, campaignId, locationId, adventure));
 
 			// Campaign configuration freeze
+			if (imp != null) {
+				if (imp.get("resolved_lore") != null && adventure.get("resolved_lore") == null) {
+					adventure.put("resolved_lore", imp.get("resolved_lore"));
+				}
+				if (imp.get("retired_themes") instanceof List<?> rt && !rt.isEmpty()) {
+					var mergedRetired = new ArrayList<String>();
+					if (adventure.get("retired_themes") instanceof List<?> existingRt) {
+						existingRt.forEach(x -> mergedRetired.add(String.valueOf(x)));
+					}
+					for (Object t : rt) {
+						String ts = String.valueOf(t).trim();
+						if (!ts.isEmpty() && !mergedRetired.contains(ts)) {
+							mergedRetired.add(ts);
+						}
+					}
+					adventure.put("retired_themes", mergedRetired);
+				}
+			}
+			var effectiveExp = new LinkedHashMap<>(draft.effectiveExperience());
+			if (adventure.get("retired_themes") instanceof List<?> retired && !retired.isEmpty()) {
+				var excluded = new ArrayList<String>();
+				if (effectiveExp.get("excluded_themes") instanceof List<?> ex) {
+					ex.forEach(x -> excluded.add(String.valueOf(x)));
+				}
+				for (Object rt : retired) {
+					String tag = String.valueOf(rt).trim();
+					if (!tag.isEmpty() && !excluded.contains(tag)) {
+						excluded.add(tag);
+					}
+				}
+				effectiveExp.put("excluded_themes", excluded);
+			}
 			var prefs = new LinkedHashMap<String, Object>();
-			prefs.put("experience", draft.effectiveExperience());
+			prefs.put("experience", effectiveExp);
 			prefs.put("party", draft.section("party"));
 			prefs.put("rules", draft.review(tx, campaignId).get("rules"));
 			var cols = new LinkedHashMap<String, Object>();
@@ -687,7 +845,7 @@ public final class CampaignService {
 			result.put("requires_context_reset", true);
 			var summary = new LinkedHashMap<String, Object>();
 			summary.put("premise", adventure.get("premise"));
-			summary.put("opening_location", loc.get("name"));
+			summary.put("opening_location", openingLocationName);
 			summary.put("immediate_goal", adventure.get("immediate_goal"));
 			summary.put("game_time", GameTime.toMap(startSeq));
 			result.put("summary", summary);
@@ -727,10 +885,18 @@ public final class CampaignService {
 			return out;
 		}
 		var byName = new LinkedHashMap<String, Long>();
+		for (Row existing : tx.query("SELECT id, name FROM location WHERE campaign_id = ? ORDER BY id", campaignId)) {
+			byName.put(existing.str("name").toLowerCase(), existing.id());
+		}
 		byName.put(tx.get("location", openingId).str("name").toLowerCase(), openingId);
 		for (Object o : list) {
 			Map<String, Object> l = (Map<String, Object>) o;
 			String name = String.valueOf(l.get("name"));
+			if (byName.containsKey(name.toLowerCase())) {
+				long existingId = byName.get(name.toLowerCase());
+				out.add(se.hirt.mcp.rpg.world.WorldService.summary(tx.get("location", existingId)));
+				continue;
+			}
 			Long parent = l.get("parent") == null ? null : byName.get(String.valueOf(l.get("parent")).toLowerCase());
 			long id = se.hirt.mcp.rpg.world.WorldService.insertLocation(tx, campaignId, name,
 					se.hirt.mcp.rpg.world.WorldService.kind(l.get("kind"), "SITE"),

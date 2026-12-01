@@ -56,13 +56,13 @@ public final class SetupDraft {
 	public static final List<String> OVERRIDE_POLICIES = Described.names(GmOverridePolicy.class);
 	public static final List<String> CONTINUATION = Described.names(ContinuationPolicy.class);
 	public static final List<String> FANTASY_STYLES = Described.names(FantasyStyle.class);
-	public static final Set<String> SECTIONS = Set.of("title", "player_age", "content_profile", "experience", "rules",
-			"continuation", "party", "adventure", "player_character");
+	public static final Set<String> SECTIONS = Set.of("title", "player_age", "content_profile", "import", "experience",
+			"rules", "continuation", "party", "adventure", "player_character");
 	public static final Set<String> RULE_KEYS = Set.of("ability_generation", "progression", "gm_override_policy",
 			"allow_reroll", "starting_wealth", "hp_progression", "xp_policy", "companion_level_up");
 	public static final Set<String> ADVENTURE_KEYS = Set.of("premise", "background_truth", "opening_location",
-			"immediate_goal", "start_time", "gm_notes", "region", "tone_notes", "seeds", "story_beats", "factions",
-			"world_events", "locations", "quests", "world_map");
+			"immediate_goal", "start_time", "gm_notes", "region", "tone_notes", "resolved_lore", "retired_themes",
+			"seeds", "story_beats", "factions", "world_events", "locations", "quests", "world_map");
 	private static final Map<String, Object> OPTIONAL_DEFAULTS = Map.of("experience.fantasy_style",
 			Described.recommended(FantasyStyle.class), "experience.relationship_focus", "CENTRAL",
 			"experience.excluded_themes", List.of(), "rules.ability_generation",
@@ -209,6 +209,16 @@ public final class SetupDraft {
 		return pc == null ? null : Ref.id(pc.toString(), Ref.CHARACTER);
 	}
 
+	public boolean hasWorldImport() {
+		Map<String, Object> imp = section("import");
+		return imp != null && Boolean.TRUE.equals(imp.get("world_imported"));
+	}
+
+	public boolean hasAnyImport() {
+		Map<String, Object> imp = section("import");
+		return imp != null && imp.get("mode") != null && !"NONE".equals(imp.get("mode"));
+	}
+
 	// ── content profile helpers ────────────────────────────────────────
 
 	/** Least-specific sufficient form of an age (MCP_PROTOCOL.md §22): only the cap is stored. */
@@ -341,9 +351,14 @@ public final class SetupDraft {
 			if (pc == null || pc.lng("campaign_id") != campaignId) {
 				v.add(new Violation("player_character", "NOT_FOUND",
 						"The player character draft does not exist in this campaign."));
-			} else if (!"FINALIZED_DRAFT".equals(pc.str("lifecycle"))) {
+			} else if (!"FINALIZED_DRAFT".equals(pc.str("lifecycle")) && !"ACTIVE".equals(pc.str("lifecycle"))) {
 				v.add(new Violation("player_character", "NOT_FINALIZED",
 						"The player character must be finalized with character_draft:COMMIT before campaign commit."));
+			} else if ("DEAD".equals(pc.str("life_state"))) {
+				v.add(new Violation("player_character", "DEAD", "The chosen player character is dead."));
+			} else if (tx.count("SELECT COUNT(*) FROM character_class WHERE character_id = ?", pc.id()) == 0) {
+				v.add(new Violation("player_character", "NO_CLASS",
+						"The chosen player character has no character class."));
 			}
 		}
 		for (Row other : tx.query("SELECT id, name FROM character WHERE campaign_id = ? AND lifecycle = 'DRAFT'",
@@ -362,9 +377,21 @@ public final class SetupDraft {
 			if (isBlank(adventure.get("premise"))) {
 				v.add(new Violation("adventure.premise", "REQUIRED", "The adventure needs a premise."));
 			}
-			if (openingLocationName(adventure) == null) {
+			if (openingLocationName(adventure) == null && openingLocationRef(adventure) == null) {
 				v.add(new Violation("adventure.opening_location", "REQUIRED",
 						"The adventure needs an opening location."));
+			} else if (openingLocationRef(adventure) != null) {
+				String ref = openingLocationRef(adventure);
+				try {
+					long lid = Ref.id(ref, Ref.LOCATION);
+					Row locRow = tx.find("location", lid).orElse(null);
+					if (locRow == null || locRow.lng("campaign_id") != campaignId) {
+						v.add(new Violation("adventure.opening_location", "NOT_FOUND",
+								"Opening location '" + ref + "' does not exist in this campaign."));
+					}
+				} catch (RuntimeException badRef) {
+					v.add(new Violation("adventure.opening_location", "INVALID_REF", badRef.getMessage()));
+				}
 			}
 			if (isBlank(adventure.get("immediate_goal"))) {
 				v.add(new Violation("adventure.immediate_goal", "REQUIRED",
@@ -397,11 +424,22 @@ public final class SetupDraft {
 	@SuppressWarnings("unchecked")
 	public static String openingLocationName(Map<String, Object> adventure) {
 		Object loc = adventure.get("opening_location");
-		if (loc instanceof String s && !s.isBlank()) {
+		if (loc instanceof String s && !s.isBlank() && !s.trim().startsWith("location:")) {
 			return s;
 		}
 		if (loc instanceof Map<?, ?> m && m.get("name") instanceof String s && !s.isBlank()) {
 			return s;
+		}
+		return null;
+	}
+
+	public static String openingLocationRef(Map<String, Object> adventure) {
+		Object loc = adventure.get("opening_location");
+		if (loc instanceof String s && s.trim().startsWith("location:")) {
+			return s.trim();
+		}
+		if (loc instanceof Map<?, ?> m && m.get("ref") instanceof String s && !s.isBlank()) {
+			return s.trim();
 		}
 		return null;
 	}
@@ -413,7 +451,11 @@ public final class SetupDraft {
 			return (Map<String, Object>) m;
 		}
 		var out = new LinkedHashMap<String, Object>();
-		out.put("name", loc);
+		if (loc instanceof String s && s.trim().startsWith("location:")) {
+			out.put("ref", s.trim());
+		} else {
+			out.put("name", loc);
+		}
 		return out;
 	}
 
@@ -427,6 +469,9 @@ public final class SetupDraft {
 		r.put("content_profile", profile());
 		r.put("player_constraints",
 				section("content_profile") == null ? null : section("content_profile").get("player_constraints"));
+		if (section("import") != null) {
+			r.put("import", section("import"));
+		}
 		r.put("experience", effectiveExperience());
 		var rules = new LinkedHashMap<String, Object>();
 		rules.put("ability_generation", abilityGeneration());

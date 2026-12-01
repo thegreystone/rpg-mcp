@@ -75,6 +75,24 @@ final class SetupDecisions {
 							+ "Baldur's Gate III carries — so PEGI 18 is the recommendation for adult players; lower profiles "
 							+ "play the same epic with the mature material scaled down."));
 		}
+		List<Map<String, Object>> importable = CampaignImportService.listImportableCampaigns(tx, campaignId);
+		Map<String, Object> imp = draft.section("import");
+		if (!importable.isEmpty() && imp == null) {
+			out.add(Decision.of("import",
+					"Would the player like to start fresh, or reuse characters or world elements (such as a character, companions, estates, maps and lore) from an earlier campaign?")
+					.recordedBy(SETUP_TOOL, "IMPORT", "params.mode").legal(Described.options(CampaignImportMode.class))
+					.optional("NONE").detail("available_campaigns", importable)
+					.note("If starting fresh, record changes: {\"import\": \"NONE\"} (or null) via campaign_setup:UPDATE. "
+							+ "Otherwise inspect candidates with campaign_setup:IMPORT_OPTIONS (including party, estate accounts, recurring cash flows, quests and relationships), "
+							+ "copy with campaign_setup:IMPORT, and if the player also states lore closures, retired themes or updated relationship/intimate goals, apply them via campaign_setup:REDACT."));
+		} else if (imp != null && imp.get("mode") != null && !"NONE".equals(imp.get("mode"))
+				&& !Boolean.TRUE.equals(imp.get("redactions_reviewed"))) {
+			out.add(Decision.of("import.redactions",
+					"Should any imported history, solved plot threads/themes, relationships, companion/intimate goals, character levels or items be adjusted or sealed as lore for this new campaign?")
+					.recordedBy(SETUP_TOOL, "REDACT", "params.redactions").optional(Map.of()).custom()
+					.note("Apply any requested adjustments, solved-chapter chronicles, retired_themes or relationship/intimacy goal updates via campaign_setup:REDACT, "
+							+ "or accept as-is via campaign_setup:UPDATE with changes: {\"import\": {\"redactions_reviewed\": true}}."));
+		}
 		Map<String, Object> experience = draft.section("experience");
 		if (experience == null) {
 			out.add(Decision
@@ -175,12 +193,19 @@ final class SetupDecisions {
 					.note("Record desired_roles, relationship_seeds, companion_agency and personality_distinctiveness alongside authorship under params.preferences; intentions are never guarantees."));
 		}
 		if (draft.section("adventure") == null) {
+			String worldImportNote = draft.hasWorldImport()
+					? " World geography, inhabitants and history were imported and prior open beats/seeds were superseded: "
+							+ "author a BRAND-NEW epic adventure loop (premise, background_truth, opening_location — which may "
+							+ "reference an imported location:N or match an imported place name — immediate_goal, plus new seeds, "
+							+ "story_beats and quests)."
+					: "";
 			out.add(Decision.of("adventure",
 					"Author the premise, the GM-only background truth, the opening location and the immediate goal.")
 					.recordedBy(SETUP_TOOL, SETUP_UPDATE, "params.changes.adventure").gmAuthored().surpriseMe()
 					.note("Optionally ask the player one framing question first (where the story opens); a player who chose to author gives the premise here. "
 							+ "Pick a coherent hemisphere, latitude band and primary biome for the opening region: a typical 60-150 mile country sheet spans only ~1-2 degrees of latitude, "
-							+ "so keep one primary climate zone plus local coastal, elevation or rain-shadow transitions rather than packing contrasting latitude belts onto one map."));
+							+ "so keep one primary climate zone plus local coastal, elevation or rain-shadow transitions rather than packing contrasting latitude belts onto one map."
+							+ worldImportNote));
 		}
 		if (out.isEmpty()) {
 			out.add(Decision

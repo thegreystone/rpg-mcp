@@ -17,7 +17,7 @@ Domain tools share one uniform call shape:
 ## Topic Manuals (load on demand)
 
 Call `get_instructions(topic="...")` before entering a specialized workflow (or `topic="ALL"` for everything):
-- **`SETUP`** — campaign setup interview, decisions, character drafts, party design, world-map setup.
+- **`SETUP`** — campaign setup interview, cross-campaign import/redaction, decisions, character drafts, party design, world-map setup.
 - **`COMBAT`** — tactical grid combat, turn economy, reactions, spellcasting/metamagic, digests, ammo recovery.
 - **`MAPS`** — staged dungeon/scene/region authoring, challenges/traps, lighting, final graphics & mood pass (`rpg://maps/catalog`), placement, movement, sight/sound, geometry patches, bundles & atlas.
 - **`CHARACTERS`** — biography, wants (`want:N`), intimacy (`PEGI_18`), relationships, level-ups, chronicle delegation.

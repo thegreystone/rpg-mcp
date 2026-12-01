@@ -71,6 +71,9 @@ public final class ToolOperations {
 		m.put("commit_campaign_setup", "campaign_setup:COMMIT");
 		m.put("update_party_design", "campaign_setup:PARTY_DESIGN");
 		m.put("update_house_rules", "campaign_setup:HOUSE_RULES");
+		m.put("get_campaign_import_options", "campaign_setup:IMPORT_OPTIONS");
+		m.put("import_campaign_material", "campaign_setup:IMPORT");
+		m.put("redact_campaign_material", "campaign_setup:REDACT");
 		// character_draft
 		m.put("create_character_draft", "character_draft:CREATE");
 		m.put("get_character_choices", "character_draft:CHOICES");

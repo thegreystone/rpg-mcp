@@ -81,10 +81,10 @@ class DecisionsTest {
 
 	@Test
 	void everyLegalValueIsDescribedExactlyOnce() {
-		List<Class<? extends Enum<?>>> enums = List.of(ContentProfile.class, AbilityGeneration.class, Progression.class,
-				GmOverridePolicy.class, ContinuationPolicy.class, Authorship.class, Alignment.class,
-				se.hirt.mcp.rpg.choice.HpProgression.class, se.hirt.mcp.rpg.choice.XpPolicy.class,
-				se.hirt.mcp.rpg.choice.CompanionLevelUp.class);
+		List<Class<? extends Enum<?>>> enums = List.of(ContentProfile.class, CampaignImportMode.class,
+				AbilityGeneration.class, Progression.class, GmOverridePolicy.class, ContinuationPolicy.class,
+				Authorship.class, Alignment.class, se.hirt.mcp.rpg.choice.HpProgression.class,
+				se.hirt.mcp.rpg.choice.XpPolicy.class, se.hirt.mcp.rpg.choice.CompanionLevelUp.class);
 		for (Class<? extends Enum<?>> type : enums) {
 			int recommended = 0;
 			for (Enum<?> constant : type.getEnumConstants()) {
